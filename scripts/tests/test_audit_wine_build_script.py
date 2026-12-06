@@ -15,6 +15,7 @@ class WineBuildScriptAuditTests(unittest.TestCase):
 export WIN_ARCH="x86_64,i386"
 export RUNTIME_PATH="/data/data/com.termux/files/usr"
 export LDFLAGS="-L$deps/lib -Wl,-rpath,$RUNTIME_PATH/lib"
+./configure --host=x86_64-linux-android28
 git apply ./android/patches/example.patch
 cp -r $install_dir/lib/wine $OUTPUT_DIR/lib
 """
@@ -23,11 +24,13 @@ cp -r $install_dir/lib/wine $OUTPUT_DIR/lib
         self.assertIn("I386_GUEST_REQUESTED", codes)
         self.assertIn("NO_FAIL_FAST", codes)
         self.assertIn("UNCHECKED_PATCH_APPLICATION", codes)
+        self.assertIn("PATCHES_AFTER_CONFIGURE", codes)
         self.assertIn("UNVERIFIED_COPY_LAYOUT", codes)
 
     def test_detects_absolute_rpath_equals_form(self) -> None:
-        source = 'LDFLAGS="-Wl,-rpath=/opt/termux/lib"'
-        codes = {finding.code for finding in audit.audit_text(source)}
+        codes = {finding.code for finding in audit.audit_text(
+            'LDFLAGS="-Wl,-rpath=/opt/termux/lib"'
+        )}
         self.assertIn("ABSOLUTE_RPATH", codes)
 
     def test_accepts_simple_hardened_x86_64_script(self) -> None:
@@ -36,16 +39,19 @@ set -Eeuo pipefail
 export WIN_ARCH="x86_64"
 export LDFLAGS="-L$deps/lib -Wl,-rpath,$ORIGIN/../lib"
 sha256sum source.tar.xz
+git apply --check ./patches/example.patch
 """
         self.assertEqual(audit.audit_text(source), [])
 
-    def test_does_not_flag_checked_patch_command_as_unchecked(self) -> None:
+    def test_ignores_commented_out_commands(self) -> None:
         source = """
 set -e
-git apply --check ./patches/example.patch
+# ./configure --host=ignored
+# git apply ./patches/ignored.patch
 """
         codes = {finding.code for finding in audit.audit_text(source)}
         self.assertNotIn("UNCHECKED_PATCH_APPLICATION", codes)
+        self.assertNotIn("PATCHES_AFTER_CONFIGURE", codes)
 
 
 if __name__ == "__main__":
