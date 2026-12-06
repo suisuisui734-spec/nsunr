@@ -72,6 +72,22 @@ class RuntimeElfAuditTests(unittest.TestCase):
             actual = auditor.expand_search_path("$ORIGIN/../lib", origin, root)
             self.assertEqual(actual, root / "lib")
 
+    def test_reject_absolute_termux_rpath(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            origin = root / "bin"
+            with self.assertRaisesRegex(auditor.AuditError, "escapes runtime root"):
+                auditor.expand_search_path(
+                    "/data/data/com.termux/files/usr/lib", origin, root
+                )
+
+    def test_reject_rpath_with_unresolved_loader_token(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            origin = root / "bin"
+            with self.assertRaisesRegex(auditor.AuditError, "Unsupported dynamic path token"):
+                auditor.expand_search_path("$LIB/../lib", origin, root)
+
     def _fixture(self, dependency: str = "libfixture.so"):
         temp = tempfile.TemporaryDirectory()
         root = Path(temp.name)
