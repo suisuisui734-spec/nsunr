@@ -83,7 +83,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             setBackgroundColor(0xDD101010.toInt())
             addView(status, LinearLayout.LayoutParams(-1, 76))
             addView(progress, LinearLayout.LayoutParams(-1, 8))
-            addView(buttonRow, LinearLayout.LayoutParams(-1, 56))
+            addView(buttonRow, LinearLayout.LayoutParams(-1, 104))
         }
 
         gameImported = File(filesDir, "rootfs/drive_c/game").listFiles().orEmpty().any {
@@ -95,7 +95,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         // Touch controls remain hidden until an actual host-input bridge is wired.
         root.addView(TouchHudOverlayView(this).apply { visibility = View.GONE },
             FrameLayout.LayoutParams(-1, -1))
-        root.addView(panel, FrameLayout.LayoutParams(-1, 140, Gravity.TOP))
+        root.addView(panel, FrameLayout.LayoutParams(-1, 188, Gravity.TOP))
         setContentView(root)
 
         thread(name = "runtime-installer") {
