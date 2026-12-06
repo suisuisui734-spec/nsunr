@@ -35,7 +35,7 @@ class RuntimeMaterializeTests(unittest.TestCase):
         self.assertEqual((self.destination / "box64-link").read_bytes(), b"binary")
         self.assertFalse((self.destination / "lib-link").is_symlink())
         self.assertFalse((self.destination / "box64-link").is_symlink())
-        self.assertEqual(result.copied_bytes, len(b"ELF-data") + len(b"binary") * 2)
+        self.assertEqual(result.copied_bytes, len(b"ELF-data") * 2 + len(b"binary") * 2)
 
     def test_rejects_symlink_escape(self) -> None:
         outside = self.base / "outside"
