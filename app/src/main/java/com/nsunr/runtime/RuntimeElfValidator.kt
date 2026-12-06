@@ -10,14 +10,15 @@ import java.io.IOException
  * Android's linker can resolve dependencies or that Box64/Wine can execute.
  */
 internal object RuntimeElfValidator {
-    private const val ELF_HEADER_PREFIX_SIZE = 20
+    private const val ELF_HEADER_SIZE = 64
+    private const val EXPECTED_ELF_HEADER_SIZE = 64
+    private const val EV_CURRENT = 1
     private const val ELF_MAGIC_0 = 0x7f
     private const val ELF_MAGIC_1 = 0x45
     private const val ELF_MAGIC_2 = 0x4c
     private const val ELF_MAGIC_3 = 0x46
     private const val ELFCLASS64 = 2
     private const val ELFDATA2LSB = 1
-    private const val EV_CURRENT = 1
     private const val ET_EXEC = 2
     private const val ET_DYN = 3
     private const val EM_AARCH64 = 183
@@ -25,11 +26,11 @@ internal object RuntimeElfValidator {
     @Throws(IOException::class, IllegalArgumentException::class)
     fun requireAarch64Executable(file: File) {
         require(file.isFile) { "Runtime executable is missing: ${file.path}" }
-        require(file.length() >= ELF_HEADER_PREFIX_SIZE) {
+        require(file.length() >= ELF_HEADER_SIZE) {
             "Runtime executable has a truncated ELF header: ${file.path}"
         }
 
-        val header = ByteArray(ELF_HEADER_PREFIX_SIZE)
+        val header = ByteArray(ELF_HEADER_SIZE)
         file.inputStream().use { input ->
             var offset = 0
             while (offset < header.size) {
@@ -57,6 +58,15 @@ internal object RuntimeElfValidator {
             "Runtime executable has an unsupported ELF version: ${file.path}"
         }
 
+        val elfVersion = unsignedIntLe(header, 20)
+        require(elfVersion == EV_CURRENT.toLong()) {
+            "Runtime executable has an unsupported ELF header version: ${file.path}"
+        }
+        val declaredHeaderSize = unsignedShortLe(header, 52)
+        require(declaredHeaderSize == EXPECTED_ELF_HEADER_SIZE) {
+            "Runtime executable has an invalid ELF header size: ${file.path}"
+        }
+
         val type = unsignedShortLe(header, 16)
         val machine = unsignedShortLe(header, 18)
         require(type == ET_EXEC || type == ET_DYN) {
@@ -66,6 +76,12 @@ internal object RuntimeElfValidator {
             "Runtime executable is not AArch64 (e_machine=$machine): ${file.path}"
         }
     }
+
+    private fun unsignedIntLe(bytes: ByteArray, offset: Int): Long =
+        (bytes[offset].toLong() and 0xffL) or
+            ((bytes[offset + 1].toLong() and 0xffL) shl 8) or
+            ((bytes[offset + 2].toLong() and 0xffL) shl 16) or
+            ((bytes[offset + 3].toLong() and 0xffL) shl 24)
 
     private fun unsignedShortLe(bytes: ByteArray, offset: Int): Int =
         (bytes[offset].toInt() and 0xff) or
