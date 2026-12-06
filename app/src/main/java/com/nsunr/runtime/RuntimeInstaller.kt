@@ -1,6 +1,7 @@
 package com.nsunr.runtime
 
 import android.content.Context
+import android.net.Uri
 import android.os.Build
 import java.io.BufferedInputStream
 import java.io.File
@@ -104,6 +105,125 @@ class RuntimeInstaller(private val context: Context) {
         } finally {
             archive.delete()
         }
+    }
+
+
+    fun installExternalPayload(archiveUri: Uri, checksumUri: Uri, onProgress: (Progress) -> Unit): Boolean {
+        require(Build.VERSION.SDK_INT >= MIN_RUNTIME_API) { "Android 9/API 28 atau lebih baru diperlukan" }
+        return synchronized(INSTALL_MONITOR) {
+            RandomAccessFile(File(context.filesDir, INSTALL_LOCK_FILE), "rw").use { lock ->
+                lock.channel.lock().use {
+                    recoverInterruptedInstall()
+                    val archive = File(context.cacheDir, "external-${UUID.randomUUID()}.tzst")
+                    var installed = false
+                    var committed = false
+                    val previousVersion = if (flag.isFile) flag.readText() else null
+                    try {
+                        var total = 0L
+                        val source = context.contentResolver.openInputStream(archiveUri)
+                            ?: throw IOException("Tidak dapat membaca arsip .tzst")
+                        source.use { input ->
+                            FileOutputStream(archive).use { output ->
+                                val buffer = ByteArray(BUFFER_SIZE)
+                                while (true) {
+                                    val n = input.read(buffer)
+                                    if (n < 0) break
+                                    require(n.toLong() <= MAX_ARCHIVE_BYTES - total) { "Arsip melebihi 4 GiB" }
+                                    output.write(buffer, 0, n)
+                                    total += n
+                                }
+                                output.fd.sync()
+                            }
+                        }
+                        val checksumInput = context.contentResolver.openInputStream(checksumUri)
+                            ?: throw IOException("Tidak dapat membaca file .sha256")
+                        val expected = checksumInput.bufferedReader().use { it.readText().trim().split(Regex("\\s+"))[0] }
+                        require(expected.matches(Regex("[a-fA-F0-9]{64}"))) { "Format SHA-256 tidak valid" }
+                        val digest = MessageDigest.getInstance("SHA-256")
+                        FileInputStream(archive).use { input ->
+                            val buffer = ByteArray(BUFFER_SIZE)
+                            while (true) {
+                                val n = input.read(buffer)
+                                if (n < 0) break
+                                digest.update(buffer, 0, n)
+                            }
+                        }
+                        val actual = digest.digest().joinToString("") { "%02x".format(it) }
+                        require(actual.equals(expected, true)) { "Checksum payload tidak cocok" }
+
+                        staging.deleteRecursively()
+                        check(staging.mkdirs()) { "Gagal membuat staging" }
+                        extractTarZstd(archive, staging) { count ->
+                            onProgress(Progress(-1, "Mengekstrak payload: $count entri"))
+                        }
+                        validatePayload(staging)
+                        val id = UUID.randomUUID().toString()
+                        writeInstallId(staging, id)
+                        installTransactionally()
+                        installed = true
+                        writeVersionAtomically("$version:$id")
+                        committed = true
+                        backup.deleteRecursively()
+                        onProgress(Progress(100, "Payload .tzst terpasang; kompatibilitas runtime belum tervalidasi"))
+                        true
+                    } catch (error: Exception) {
+                        staging.deleteRecursively()
+                        if (installed && !committed) {
+                            root.deleteRecursively()
+                            if (backup.exists()) check(backup.renameTo(root)) { "Rollback runtime gagal" }
+                            if (previousVersion == null) flag.delete() else writeVersionAtomically(previousVersion)
+                        }
+                        throw error
+                    } finally {
+                        archive.delete()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun extractTarZstd(archive: File, destination: File, progress: (Int) -> Unit) {
+        val canonicalRoot = destination.canonicalFile.toPath()
+        val seen = HashSet<String>()
+        var count = 0
+        var bytes = 0L
+        TarArchiveInputStream(ZstdInputStream(BufferedInputStream(FileInputStream(archive)))).use { tar ->
+            while (true) {
+                val entry = tar.nextTarEntry ?: break
+                count++
+                require(count <= MAX_ENTRIES) { "Terlalu banyak entri arsip" }
+                val relative = RuntimeArchivePath.normalizeEntryPath(entry.name) ?: continue
+                require(seen.add(relative)) { "Path duplikat: $relative" }
+                val output = File(destination, relative)
+                require(output.canonicalFile.toPath().startsWith(canonicalRoot)) { "Path traversal ditolak" }
+                when {
+                    entry.isDirectory -> check(output.mkdirs() || output.isDirectory)
+                    entry.isFile -> {
+                        require(entry.size in 0..MAX_SINGLE_FILE_BYTES)
+                        require(entry.size <= MAX_EXTRACTED_BYTES - bytes) { "Payload melebihi 12 GiB" }
+                        check(output.parentFile?.let { it.mkdirs() || it.isDirectory } == true)
+                        var written = 0L
+                        FileOutputStream(output).use { sink ->
+                            val buffer = ByteArray(BUFFER_SIZE)
+                            while (true) {
+                                val n = tar.read(buffer)
+                                if (n < 0) break
+                                require(n.toLong() <= entry.size - written)
+                                sink.write(buffer, 0, n)
+                                written += n
+                            }
+                            sink.fd.sync()
+                        }
+                        require(written == entry.size) { "File arsip terpotong: $relative" }
+                        bytes += written
+                        if ((entry.mode and EXECUTABLE_BITS) != 0) check(output.setExecutable(true, true))
+                    }
+                    else -> throw IOException("Tipe entri tidak didukung: $relative")
+                }
+                if (count % PROGRESS_INTERVAL == 0) progress(count)
+            }
+        }
+        progress(count)
     }
 
     private fun recoverInterruptedInstall() {
