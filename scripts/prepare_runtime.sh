@@ -20,8 +20,17 @@ INPUT_ROOTFS="$(cd "$INPUT_ROOTFS" && pwd -P)"
     fail "Payload sumber wajib memiliki bin/box64 dan bin/wine64."
 
 WORK_DIR="$(mktemp -d)"
-trap 'rm -rf "$WORK_DIR"' EXIT
 PACKAGED_ROOTFS="$WORK_DIR/rootfs"
+TEMP_ARCHIVE=""
+TEMP_CHECKSUM=""
+TEMP_MANIFEST=""
+cleanup() {
+    rm -rf "$WORK_DIR"
+    [[ -z "$TEMP_ARCHIVE" ]] || rm -f "$TEMP_ARCHIVE"
+    [[ -z "$TEMP_CHECKSUM" ]] || rm -f "$TEMP_CHECKSUM"
+    [[ -z "$TEMP_MANIFEST" ]] || rm -f "$TEMP_MANIFEST"
+}
+trap cleanup EXIT
 
 # Resolve only symlinks whose final target remains inside the source root.
 # Hardlinks are copied as independent files. The Android installer can then
@@ -59,12 +68,22 @@ validate_android_elf "$PACKAGED_ROOTFS/bin/wine64"
 # Audit every ELF and its declared dependency closure after symlink flattening.
 python3 "$ROOT_DIR/scripts/audit_runtime_elf.py" --rootfs "$PACKAGED_ROOTFS"
 
+# Hash every payload file before archiving. The source tree must not be mutated
+# during this step or archive creation; the manifest is the release identity.
+log "Membuat manifest SHA-256 untuk seluruh file payload."
+python3 "$ROOT_DIR/scripts/create_runtime_manifest.py" \
+    --rootfs "$PACKAGED_ROOTFS" \
+    --output "$WORK_DIR/rootfs.manifest.json" \
+    --max-entries 200000 \
+    --max-bytes "$MAX_ROOTFS_BYTES"
+
 mkdir -p "$ASSET_DIR"
 TEMP_ARCHIVE="$ASSET_DIR/rootfs_minimal.tar.xz.tmp"
 FINAL_ARCHIVE="$ASSET_DIR/rootfs_minimal.tar.xz"
 TEMP_CHECKSUM="$ASSET_DIR/rootfs_minimal.tar.xz.sha256.tmp"
 FINAL_CHECKSUM="$ASSET_DIR/rootfs_minimal.tar.xz.sha256"
-trap 'rm -rf "$WORK_DIR"; rm -f "$TEMP_ARCHIVE" "$TEMP_CHECKSUM"' EXIT
+TEMP_MANIFEST="$ASSET_DIR/rootfs_minimal.manifest.json.tmp"
+FINAL_MANIFEST="$ASSET_DIR/rootfs_minimal.manifest.json"
 
 log "Membuat arsip dari payload lokal yang telah diaudit; tidak mengunduh rilis latest."
 tar --format=posix -cJf "$TEMP_ARCHIVE" -C "$PACKAGED_ROOTFS" .
@@ -72,11 +91,17 @@ xz -t "$TEMP_ARCHIVE"
 ARCHIVE_BYTES="$(stat -c '%s' "$TEMP_ARCHIVE")"
 (( ARCHIVE_BYTES <= MAX_ARCHIVE_BYTES )) || fail "Arsip terkompresi melebihi batas 4 GiB."
 
+install -m 0644 "$WORK_DIR/rootfs.manifest.json" "$TEMP_MANIFEST"
+printf '%s  %s\n' "$(sha256sum "$TEMP_ARCHIVE" | awk '{print $1}')" "$(basename "$FINAL_ARCHIVE")" > "$TEMP_CHECKSUM"
+
 mv -f "$TEMP_ARCHIVE" "$FINAL_ARCHIVE"
-printf '%s  %s\n' "$(sha256sum "$FINAL_ARCHIVE" | awk '{print $1}')" "$(basename "$FINAL_ARCHIVE")" > "$TEMP_CHECKSUM"
+TEMP_ARCHIVE=""
 mv -f "$TEMP_CHECKSUM" "$FINAL_CHECKSUM"
-trap - EXIT
+TEMP_CHECKSUM=""
+mv -f "$TEMP_MANIFEST" "$FINAL_MANIFEST"
+TEMP_MANIFEST=""
 
 log "Arsip dibuat: $FINAL_ARCHIVE ($ARCHIVE_BYTES byte)"
 log "Checksum dibuat: $FINAL_CHECKSUM"
+log "Manifest file payload dibuat: $FINAL_MANIFEST"
 log "Catatan: ELF Bionic belum membuktikan Wine/Box64 dapat menjalankan game; validasi perangkat tetap wajib."
