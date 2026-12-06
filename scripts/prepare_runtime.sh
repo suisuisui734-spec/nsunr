@@ -11,7 +11,7 @@ log() { printf '[runtime] %s\n' "$*"; }
 fail() { printf '[runtime][ERROR] %s\n' "$*" >&2; exit 1; }
 
 [[ -n "$INPUT_ROOTFS" && -d "$INPUT_ROOTFS" ]] || fail "Set NSUNR_RUNTIME_ROOTFS ke direktori payload yang sudah diaudit."
-for tool in tar xz sha256sum readelf find du install awk grep stat; do
+for tool in tar xz sha256sum readelf find du install awk grep stat python3; do
     command -v "$tool" >/dev/null 2>&1 || fail "$tool tidak tersedia"
 done
 
@@ -44,6 +44,9 @@ validate_android_elf() {
 
 validate_android_elf "$INPUT_ROOTFS/bin/box64"
 validate_android_elf "$INPUT_ROOTFS/bin/wine64"
+
+# Audit every ELF and its declared dependency closure before packaging.
+python3 "$ROOT_DIR/scripts/audit_runtime_elf.py" --rootfs "$INPUT_ROOTFS"
 
 mkdir -p "$ASSET_DIR"
 TEMP_ARCHIVE="$ASSET_DIR/rootfs_minimal.tar.xz.tmp"
