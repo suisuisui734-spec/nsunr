@@ -89,30 +89,30 @@ def _copy_directory(
         raise MaterializeError(f"cannot list directory {source_dir}: {exc}") from exc
 
     for entry in entries:
-            if entry.name in {".", ".."} or os.sep in entry.name or (os.altsep and os.altsep in entry.name):
-                raise MaterializeError(f"invalid filesystem entry name: {entry.name!r}")
-            limits.add_entry()
-            source = Path(entry.path)
-            destination = destination_dir / entry.name
-            try:
-                link_info = entry.stat(follow_symlinks=False)
-                if stat.S_ISLNK(link_info.st_mode):
-                    resolved = _inside_root(source, root)
-                    target_info = resolved.stat()
-                    if stat.S_ISDIR(target_info.st_mode):
-                        _copy_directory(resolved, destination, root, limits, next_ancestors)
-                    elif stat.S_ISREG(target_info.st_mode):
-                        _copy_regular(resolved, destination, target_info.st_mode, limits)
-                    else:
-                        raise MaterializeError(f"symlink points to unsupported file type: {source}")
-                elif stat.S_ISDIR(link_info.st_mode):
-                    _copy_directory(source, destination, root, limits, next_ancestors)
-                elif stat.S_ISREG(link_info.st_mode):
-                    _copy_regular(source, destination, link_info.st_mode, limits)
+        if entry.name in {".", ".."} or os.sep in entry.name or (os.altsep and os.altsep in entry.name):
+            raise MaterializeError(f"invalid filesystem entry name: {entry.name!r}")
+        limits.add_entry()
+        source = Path(entry.path)
+        destination = destination_dir / entry.name
+        try:
+            link_info = entry.stat(follow_symlinks=False)
+            if stat.S_ISLNK(link_info.st_mode):
+                resolved = _inside_root(source, root)
+                target_info = resolved.stat()
+                if stat.S_ISDIR(target_info.st_mode):
+                    _copy_directory(resolved, destination, root, limits, next_ancestors)
+                elif stat.S_ISREG(target_info.st_mode):
+                    _copy_regular(resolved, destination, target_info.st_mode, limits)
                 else:
-                    raise MaterializeError(f"unsupported special filesystem entry: {source}")
-            except OSError as exc:
-                raise MaterializeError(f"cannot materialize {source}: {exc}") from exc
+                    raise MaterializeError(f"symlink points to unsupported file type: {source}")
+            elif stat.S_ISDIR(link_info.st_mode):
+                _copy_directory(source, destination, root, limits, next_ancestors)
+            elif stat.S_ISREG(link_info.st_mode):
+                _copy_regular(source, destination, link_info.st_mode, limits)
+            else:
+                raise MaterializeError(f"unsupported special filesystem entry: {source}")
+        except OSError as exc:
+            raise MaterializeError(f"cannot materialize {source}: {exc}") from exc
 
 
 def materialize(source: Path, destination: Path, max_entries: int, max_bytes: int) -> Limits:
