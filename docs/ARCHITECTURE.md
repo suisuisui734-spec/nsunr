@@ -41,6 +41,20 @@ Before enabling game launch, a curated payload must pass all of these checks:
 6. Input events from touch/gamepad are delivered into the guest window/input subsystem.
 7. Smoke tests and sustained tests pass on the target MediaTek/Mali device.
 
+## Upstream evidence and implementation boundary
+
+The upstream Box64 documentation distinguishes ordinary Linux builds from its Termux-native build. It labels the native Termux path experimental and warns that it will not run arbitrary Linux binaries. This supports the project's fail-closed policy: a generic Linux Box64/Wine archive is not a valid no-PRoot payload merely because its CPU architecture is AArch64. See the [Box64 compilation guide](https://github.com/ptitSeb/box64/blob/master/docs/COMPILE.md).
+
+There are community Android projects that describe Bionic-targeted Wine/Proton components alongside Box64, demonstrating that a Bionic route is a real engineering direction rather than something provided by stock Linux release archives. These projects are references for investigation only; they are not approved binary sources for this repository. Their patches, exact revisions, licensing, ABI assumptions, and device compatibility must be independently reviewed before reuse. See [GameNative](https://github.com/utkarshdalal/GameNative) and the [Wine WCP builder notes](https://github.com/TouseefX/wine-wcp-builder).
+
+Implementation boundary for this repository:
+
+- Keep the x86_64 Windows guest path through Box64; do not silently switch to ARM64EC/FEX.
+- Treat Bionic Wine as a separately built and pinned component, not as a drop-in replacement for WineHQ Linux archives.
+- Do not import binaries from community forks without a source/revision/license and reproducible build record.
+- The current archive admission script checks only a narrow launcher subset. It is not yet a recursive ELF dependency auditor and must not be described as one.
+- Until a reproducible Bionic runtime and device smoke tests exist, the application remains a shell/importer and game launch remains disabled.
+
 ## Bionic runtime decision (December 2026)
 
 The no-PRoot target must use a deliberately Android/Bionic-compatible userspace. The fact that Box64 and Wine both have AArch64 builds is not enough: the host-side Box64 executable and every host-side dependency must load under Android's linker, while the Wine build must be compiled and packaged for the same Android/Bionic environment. A generic glibc Linux Wine/Box64 bundle is not an acceptable payload for this APK.
