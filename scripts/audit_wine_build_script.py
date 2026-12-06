@@ -21,9 +21,27 @@ class Finding:
     message: str
 
 
+def _has_absolute_rpath(source: str) -> bool:
+    # Linker accepts both -Wl,-rpath=/absolute/path and
+    # -Wl,-rpath,/absolute/path. Resolve simple shell variables too: the
+    # pinned script builds RUNTIME_PATH from an absolute Termux prefix.
+    linker_flags = re.findall(
+        r"-Wl,-rpath(?:=|,)([^\s\"']+)", source
+    )
+    if any(value.startswith(("/", "${HOME}", "$HOME")) for value in linker_flags):
+        return True
+    runtime_path = re.search(
+        r'^\s*(?:export\s+)?RUNTIME_PATH=["\']?([^\s"\']+)',
+        source, re.MULTILINE,
+    )
+    if runtime_path and runtime_path.group(1).startswith(("/", "$HOME/")):
+        return bool(re.search(r"-Wl,-rpath(?:=|,)\$\{?RUNTIME_PATH", source))
+    return False
+
+
 def audit_text(source: str) -> list[Finding]:
     findings: list[Finding] = []
-    if re.search(r"-Wl,-rpath=(?:/|\$\{?HOME)", source):
+    if _has_absolute_rpath(source):
         findings.append(Finding(
             "ABSOLUTE_RPATH", "blocker",
             "Build script embeds an absolute RPATH; app-private relocation is not safe.",
