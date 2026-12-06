@@ -66,7 +66,10 @@ def parse_dynamic(output: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
     needed = tuple(NEEDED_RE.findall(output))
     paths: list[str] = []
     for match in PATH_RE.findall(output):
-        paths.extend(part for part in match.split(":") if part)
+        entries = match.split(":")
+        if any(not part for part in entries):
+            raise AuditError("Empty RPATH/RUNPATH component is unsafe")
+        paths.extend(entries)
     for name in needed:
         if not name or "/" in name or name in {".", ".."}:
             raise AuditError(f"Invalid DT_NEEDED entry: {name!r}")
