@@ -47,7 +47,7 @@ def main() -> int:
                 fail(f"Unexpected native ABI set: {sorted(native_abis)}")
 
             elf = apk.read(EXPECTED_NATIVE)
-            if len(elf) < 20 or elf[:4] != b"\\x7fELF":
+            if len(elf) < 20 or elf[:4] != b"\x7fELF":
                 fail("Native bridge is not a valid ELF header")
             if elf[4] != 2 or elf[5] != 1:
                 fail("Native bridge must be ELF64 little-endian")
