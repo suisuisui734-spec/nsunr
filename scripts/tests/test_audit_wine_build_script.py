@@ -33,6 +33,12 @@ cp -r $install_dir/lib/wine $OUTPUT_DIR/lib
         )}
         self.assertIn("ABSOLUTE_RPATH", codes)
 
+    def test_detects_home_based_absolute_rpath(self) -> None:
+        codes = {finding.code for finding in audit.audit_text(
+            'LDFLAGS="-Wl,-rpath,${HOME}/termux/lib"'
+        )}
+        self.assertIn("ABSOLUTE_RPATH", codes)
+
     def test_accepts_simple_hardened_x86_64_script(self) -> None:
         source = """
 set -Eeuo pipefail
