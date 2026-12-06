@@ -33,6 +33,7 @@ class RuntimeInstaller(private val context: Context) {
         }
 
     private fun installLocked(onProgress: (Progress) -> Unit): Boolean {
+        recoverInterruptedInstall()
         if (isInstalled()) {
             onProgress(Progress(100, "Payload runtime sudah terpasang"))
             return true
@@ -88,6 +89,10 @@ class RuntimeInstaller(private val context: Context) {
         } finally {
             archive.delete()
         }
+    }
+
+    private fun recoverInterruptedInstall() {
+        RuntimeInstallRecovery.recover(root, backup, flag, version)
     }
 
     private fun isInstalled(): Boolean =
