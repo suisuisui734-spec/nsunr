@@ -1,85 +1,69 @@
 # Native Process Lifecycle Audit
 
 **Scope:** `app/src/main/cpp/native_bridge.cpp`, `MainActivity.kt`, and the JNI process lifecycle.
-**Status:** Source-level audit only. No runtime execution or physical-device validation is claimed.
+**Status:** Initial hardening implemented in source. Android CI compilation is pending; no physical-device execution or runtime compatibility is claimed.
 
-## Executive summary
+## Implemented in this revision
 
-The native bridge currently provides a basic process-group start/stop mechanism, but it is not ready to be connected to the game-launch UI. The UI does not call `NativeBridge.startRuntime()`; launch remains disabled. Keep that restriction until the issues and validation gates below are addressed.
+### Exec handshake and start/stop ordering
+- The parent creates an `O_CLOEXEC` error pipe before `fork()`.
+- The child calls `setsid()` and `chdir()`; setup or `execve()` failures report the saved `errno` through the pipe using `write()`, then exit.
+- Successful `execve()` closes the pipe's write end automatically; the parent observes EOF before recording the PID as active.
+- The process mutex is held across fork and handshake, so a stop request cannot race ahead of session establishment.
+- Interrupted pipe reads and writes are retried. Pipe/setup failures are returned as negative errno values.
+- The child branch uses precomputed argv/envp/path pointers and avoids C++ allocation, logging, and mutex operations.
 
-## Findings
+### Launch path validation
+- Runtime root, game root, Box64, Wine, and game executable paths are canonicalized before fork.
+- The runtime root and game root must be directories.
+- Box64 and Wine must resolve inside the canonical runtime root and be regular executable files.
+- The game executable must resolve inside the canonical imported game directory and be a regular file.
+- A symlink resolving outside the permitted root is rejected.
 
-### P1 — Start reports success before exec is known to have succeeded
+## Remaining findings and required remediation
 
-The parent stores the child PID and returns immediately after `fork()`. Failures in child-side `setsid()`, `chdir()`, or `execve()` are only reflected by the child's exit code. The caller therefore cannot distinguish a successfully launched runtime from a child that is about to exit.
-
-**Required remediation**
-- Create a close-on-exec error pipe before `fork()`.
-- On child setup or `execve()` failure, write the saved `errno` to the pipe using only async-signal-safe operations, then `_exit()`.
-- On successful `execve()`, the kernel closes the close-on-exec write end; the parent observes EOF.
-- Define bounded handling for interrupted reads and unexpected pipe errors. Do not report launch success until the handshake has completed.
-- Ensure all pipe ends are closed on every parent and child path.
-
-### P1 — Process-group establishment is not synchronized with stop
-
-The child calls `setsid()` after the parent has already returned the PID. A concurrent stop request can attempt to signal the process group before the child has established it.
-
-**Required remediation**
-- Make successful session/process-group establishment part of the parent-child handshake, or use a single handshake protocol that reports the stage and errno.
-- Keep stop idempotent and distinguish “starting”, “running”, “stopping”, and “exited” states.
-- Test stop requests racing with startup and child exit. Never signal an unverified process group.
-
-### P1 — Executable and working-directory paths are not sufficiently validated
-
-The bridge derives executable paths from caller-supplied root/game paths. Before launching, it must reject malformed paths, unexpected file types, missing execute permissions, and paths that escape the app-private runtime or imported-game directories.
-
-**Required remediation**
-- Canonicalize and validate the runtime root and imported game root before creating the child.
-- Require Box64 and Wine executables to be regular executable files within the expected runtime root.
-- Require the game executable and working directory to remain within the imported game root.
-- Reject symlink escapes and unexpected path components. Revalidate file identity where practical to reduce time-of-check/time-of-use exposure.
-- Do not accept arbitrary external paths from UI intents or untrusted input.
-
-### P2 — Child may inherit unrelated Android file descriptors
-
-The current source does not establish a complete close-on-exec policy for descriptors inherited from the Android process. Leaked descriptors can keep resources alive or expose unrelated handles to the runtime.
+### P2 — Inherited file descriptors are not yet fully controlled
+The handshake pipe is close-on-exec, but this revision does not yet establish a complete close-on-exec policy for every unrelated descriptor inherited from the Android process.
 
 **Required remediation**
 - Prefer creating owned descriptors with close-on-exec flags.
-- Explicitly preserve only the descriptors the child requires.
-- Close other descriptors in the child using a bounded, platform-compatible strategy; avoid unsafe library work after `fork()`.
-- Verify descriptor behavior with a test harness that opens sentinel descriptors before launch.
+- Explicitly preserve only descriptors the child requires.
+- Close other descriptors with a bounded, Android-compatible strategy that does not invoke unsafe library operations after `fork()`.
+- Add a test harness that opens sentinel descriptors before launch and verifies they are not visible to the executed test program.
 
-### P2 — Post-fork child path should be strictly async-signal-safe
-
-The child branch should avoid C++ library operations and avoid constructing or querying strings/vectors after `fork()`. Even when the parent prepares most arguments in advance, expressions such as obtaining string pointers after the fork should be moved before it.
+### P2 — State model and child-exit reconciliation need dedicated tests
+The implementation retains a single tracked child PID and uses the process mutex. A formal state machine and tests for concurrent lifecycle calls are still required.
 
 **Required remediation**
-- Prepare stable argv/envp pointer arrays and all required scalar values before `fork()`.
-- In the child, restrict work to async-signal-safe syscalls and simple precomputed pointer access.
-- Keep logging, allocation, mutex use, and C++ container operations out of the child branch.
+- Test start/start, start/stop, stop/stop, child-exits-during-start, and stop-during-child-exit.
+- Verify every error path closes both pipe ends and reaps the child where applicable.
+- Verify a later start is permitted after the prior child has exited and been reaped.
+- Consider a dedicated process-controller abstraction if lifecycle complexity grows.
+
+### Path validation limitation
+Canonicalization and containment checks reduce accidental path escape, but a mutable filesystem can still create time-of-check/time-of-use races between validation and `execve()`. The runtime and imported game directories are app-private; they must not be concurrently modified while launch is being prepared. Stronger descriptor-relative execution and file-identity checks remain future hardening work.
 
 ## Required test matrix before UI integration
 
 1. Valid executable: handshake reports success only after `execve()` closes the pipe.
-2. Missing Box64 or Wine: start fails with a precise error and leaves no tracked child.
-3. Invalid working directory: start fails and cleans up the child.
+2. Missing Box64 or Wine: start fails and does not leave a tracked child.
+3. Invalid working directory or game path: start fails before fork.
 4. `setsid()` / `chdir()` / `execve()` failure: parent receives the child error and reaps the child.
-5. Stop during startup: no process-group signal is sent before group establishment; no orphan remains.
+5. Stop during startup: stop cannot run before the handshake completes.
 6. Child exits immediately: state is reconciled and a later start is permitted.
 7. Repeated start: second start is rejected while a live child is tracked.
-8. Repeated stop: operation is idempotent and does not signal a reused PID/group.
+8. Repeated stop: operation is idempotent and does not signal a stale child.
 9. Descriptor inheritance: sentinel descriptors are not visible to the executed test program unless explicitly allowlisted.
 10. Path traversal and symlink escape: all are rejected before launch.
 
 ## Integration gates
 
 Do not connect the launch UI or enable game execution based solely on a successful APK build. Require:
-- Native unit/instrumentation tests for the handshake, state machine, cleanup, and path validation.
+- Native unit/instrumentation tests for handshake, lifecycle races, cleanup, descriptor inheritance, and path validation.
 - Device smoke tests on the target Android/MediaTek device.
 - Evidence that the exact Box64/Wine payload is compatible with Android's Bionic linker and required system libraries.
 - Separate graphics, audio, input, and game-process lifecycle validation.
 
 ## Current limitation
 
-This document records source-level risks and remediation requirements. It does not claim that any remediation has been implemented, that Box64/Wine can execute on the target device, or that the target game is playable. The current APK remains a shell/importer and launch stays disabled.
+This revision hardens the JNI process-start path, but it is not yet backed by a native lifecycle test harness or physical-device validation. The UI still does not call `NativeBridge.startRuntime()`; launch remains disabled. This work does not prove Box64/Wine can execute on the target device or that the target game is playable. The current APK remains a shell/importer.
