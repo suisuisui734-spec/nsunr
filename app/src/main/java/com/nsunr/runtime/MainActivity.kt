@@ -167,7 +167,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                     if (isFinishing || isDestroyed) return@runOnUiThread
                     importInProgress = false
                     importButton.isEnabled = true
-                    status.text = "Game terimpor (${result.filesCopied} file). Runtime/display belum siap."
+                    status.text = "Game terimpor (${result.filesCopied} file, PE ${result.executableArchitecture}). Runtime/display belum siap."
                     progress.visibility = if (runtimePayloadInstalled) View.VISIBLE else View.GONE
                     updateLaunchState()
                 }
