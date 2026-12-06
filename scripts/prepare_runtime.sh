@@ -49,10 +49,12 @@ ROOTFS_BYTES="$(du -sb "$PACKAGED_ROOTFS" | awk '{print $1}')"
 (( ROOTFS_BYTES <= MAX_ROOTFS_BYTES )) || fail "Payload mentah melebihi batas 12 GiB."
 
 validate_android_elf() {
-    local binary="$1" header program_headers interpreter
+    local binary="$1" expected_machine="$2" header program_headers interpreter
     header="$(readelf -h "$binary" 2>/dev/null)" || fail "Bukan ELF valid: $binary"
     grep -q 'Class:.*ELF64' <<<"$header" || fail "ELF bukan 64-bit: $binary"
-    grep -q 'Machine:.*AArch64' <<<"$header" || fail "ELF bukan AArch64: $binary"
+    grep -q 'Data:.*little endian' <<<"$header" || fail "ELF bukan little-endian: $binary"
+    grep -q "Machine:.*$expected_machine" <<<"$header" ||
+        fail "$binary bukan $expected_machine."
 
     program_headers="$(readelf -l "$binary" 2>/dev/null)" ||
         fail "Tidak dapat membaca program headers: $binary"
@@ -62,8 +64,10 @@ validate_android_elf() {
     fi
 }
 
-validate_android_elf "$PACKAGED_ROOTFS/bin/box64"
-validate_android_elf "$PACKAGED_ROOTFS/bin/wine64"
+# Box64 is the native AArch64 Android host executable. Wine is the x86_64
+# Android/Bionic guest loader and is executed through Box64.
+validate_android_elf "$PACKAGED_ROOTFS/bin/box64" "AArch64"
+validate_android_elf "$PACKAGED_ROOTFS/bin/wine64" "X86-64"
 
 # Audit every ELF and its declared dependency closure after symlink flattening.
 python3 "$ROOT_DIR/scripts/audit_runtime_elf.py" --rootfs "$PACKAGED_ROOTFS"
