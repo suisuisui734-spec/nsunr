@@ -16,7 +16,7 @@ class Finding:
 def _has_absolute_rpath(source: str) -> bool:
     for value in re.findall(r"-Wl,-rpath(?:=|,)(\S+)", source):
         value = value.strip("\"'")
-        if value.startswith(("/", "$\{HOME}", "$HOME")):
+        if value.startswith(("/", "${HOME}", "$HOME")):
             return True
     runtime = re.search(r"RUNTIME_PATH=(\S+)", source)
     if runtime:
