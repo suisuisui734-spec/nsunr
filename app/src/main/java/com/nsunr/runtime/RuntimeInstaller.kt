@@ -1,6 +1,7 @@
 package com.nsunr.runtime
 
 import android.content.Context
+import android.os.Build
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileInputStream
@@ -23,8 +24,18 @@ class RuntimeInstaller(private val context: Context) {
     private val flag = File(context.filesDir, "runtime.version")
     private val version = "nsunr-runtime-3"
 
-    fun installIfNeeded(onProgress: (Progress) -> Unit): Boolean =
-        synchronized(INSTALL_MONITOR) {
+    fun installIfNeeded(onProgress: (Progress) -> Unit): Boolean {
+        if (Build.VERSION.SDK_INT < MIN_RUNTIME_API) {
+            onProgress(
+                Progress(
+                    -1,
+                    "Runtime Box64 ini membutuhkan Android 9 (API 28) atau lebih baru"
+                )
+            )
+            return false
+        }
+
+        return synchronized(INSTALL_MONITOR) {
             val lockFile = File(context.filesDir, INSTALL_LOCK_FILE)
             RandomAccessFile(lockFile, "rw").use { lockHandle ->
                 lockHandle.channel.lock().use {
@@ -32,6 +43,7 @@ class RuntimeInstaller(private val context: Context) {
                 }
             }
         }
+    }
 
     private fun installLocked(onProgress: (Progress) -> Unit): Boolean {
         recoverInterruptedInstall()
