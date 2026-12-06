@@ -44,21 +44,31 @@ The upstream build script expects an Android NDK, an x86_64 Termux sysroot, and 
 8. On a physical ARM64 Android device, run Box64's version check, Wine's version check, first-prefix initialization, wineserver startup/shutdown, and a minimal Windows test application.
 9. Only after those tests pass should the application expose a game launch action. Vulkan presentation, audio, touch input, and process cleanup remain separate validation gates.
 
-## Current CI result
+## Latest CI result and artifact audit
 
-Workflow run #96 (`47713413244`) completed successfully on commit `16a595771d9177e8963cde512218dd1c7f3c9649`.
+Workflow run #98 (`47715101096`) completed successfully on commit `649f64ef5ac05b28c86c24d8f453b513c9f5e173`.
 
-- APK shell job: success; packaging/installer unit tests, APK build, and static APK ABI audit passed.
-- Box64 Android job: success; Android NDK build and static ELF audit passed.
-- Wine build-script audit unit tests: included in the APK job's Python test suite and passed.
-- Run: https://github.com/suisuisui734-spec/nsunr/actions/runs/47713413244
+- APK shell job: success; runtime packaging tests, runtime installer tests, APK build, and APK structure/ABI audit passed.
+- Box64 Android job: success; pinned upstream Box64 build and static Android ELF audit passed.
+- Run: https://github.com/suisuisui734-spec/nsunr/actions/runs/47715101096
 
-These results validate compile/package checks only. They do not validate Wine, game execution, graphics, audio, or physical-device behavior. Earlier CI #93 artifacts are historical candidates, not evidence that the current commit contains a complete game runtime.
+Downloaded artifacts were inspected independently:
+
+| Artifact | Result |
+| --- | --- |
+| `nsunr-debug-apk-shell.zip` | Contains `app-debug.apk` (5,127,522 bytes); APK SHA-256: `c3f3976bef0943292eec1e59389f968981e97f2ac6c9f17bde116e135beac6d4` |
+| `nsunr-box64-android-candidate.zip` | Contains a Box64 executable (73,770,840 bytes) and build metadata; binary SHA-256: `b862ff28a6c9dfe7cd1a40e59d0d0647cc1c375e7f55db24a17d40b9034e2fdf` |
+
+The Box64 candidate was independently inspected with `file` and `readelf`: ELF64 AArch64 PIE, Android interpreter `/system/bin/linker64`, target API 28, and direct dynamic dependencies `libc.so`, `libm.so`, and `libdl.so`. Its build metadata records upstream `ptitSeb/box64` revision `76a690cf67ccdfd45900751873d972954001b12c` and Android NDK r26b. This confirms its Android/Bionic ELF shape, not successful execution on a device.
+
+The APK archive contains `lib/arm64-v8a/libnsunr_native.so` and `libc++_shared.so`, but no Box64 or Wine runtime payload. CI's APK audit explicitly reports: `Runtime payload: not bundled (shell build)`. The APK and Box64 binary are therefore separate build artifacts at this stage.
+
+These results validate compile/package checks and static artifact inspection only. They do not validate Wine, game execution, graphics, audio, or physical-device behavior.
 
 ## Current status
 
-- Box64 Android/Bionic candidate: compiled successfully in CI and passed static ELF audit.
-- APK shell: built successfully in CI and passed APK structure/ABI audit.
+- Box64 Android/Bionic candidate: compiled successfully, artifact inspected, and static ELF audit passed; physical-device execution not validated.
+- APK shell: built successfully and inspected; does not contain Box64 or Wine payload.
 - Wine: source candidate selected and build-script risks documented; not yet built or integrated.
 - Device execution: not validated.
 - Game executable format: not yet inspected; x86_64-only compatibility must not be asserted until PE headers are checked.
