@@ -17,6 +17,11 @@ HEADER = """ELF Header:
   Data:                              2's complement, little endian
   Machine:                           AArch64
 """
+HEADER_X86_64 = """ELF Header:
+  Class:                             ELF64
+  Data:                              2's complement, little endian
+  Machine:                           Advanced Micro Devices X86-64
+"""
 PROGRAM_HEADERS = """Program Headers:
       [Requesting program interpreter: /system/bin/linker64]
 """
@@ -24,6 +29,12 @@ NO_NEEDED = "There is no dynamic section in this file.\n"
 
 
 class RuntimeElfAuditTests(unittest.TestCase):
+    def test_parse_elf_header_accepts_x86_64_guest(self) -> None:
+        self.assertEqual(
+            auditor.parse_elf_header(HEADER_X86_64, Path("wine64")),
+            auditor.MACHINE_X86_64,
+        )
+
     def test_parse_dynamic_needed_and_runpath(self) -> None:
         needed, paths = auditor.parse_dynamic(
             " 0x1 (NEEDED) Shared library: [libc.so]\n"
@@ -87,6 +98,61 @@ class RuntimeElfAuditTests(unittest.TestCase):
         temp, root, fake_run = self._fixture()
         with temp, patch.object(auditor.subprocess, "run", side_effect=fake_run):
             self.assertEqual(auditor.audit_root(root, "readelf", set()), (2, 1))
+
+    def test_recursive_audit_accepts_mixed_aarch64_and_x86_64_elfs(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "bin").mkdir()
+            (root / "lib").mkdir()
+            (root / "bin" / "box64").write_bytes(b"\\x7fELFbox64")
+            (root / "bin" / "wine64").write_bytes(b"\\x7fELFwine64")
+            (root / "lib" / "libguest.so").write_bytes(b"\\x7fELFguest")
+
+            def fake_run(command, check, capture_output, text):
+                path = Path(command[-1])
+                if "-h" in command:
+                    output = HEADER if path.name == "box64" else HEADER_X86_64
+                elif "-l" in command:
+                    output = PROGRAM_HEADERS
+                elif "-dW" in command:
+                    needed = {
+                        "box64": "libc.so",
+                        "wine64": "libguest.so",
+                    }.get(path.name)
+                    output = f"Shared library: [{needed}]\\n" if needed else NO_NEEDED
+                else:
+                    raise AssertionError(f"Unexpected readelf arguments: {command}")
+                return subprocess.CompletedProcess(command, 0, output, "")
+
+            with patch.object(auditor.subprocess, "run", side_effect=fake_run):
+                self.assertEqual(
+                    auditor.audit_root(root, "readelf", {"libc.so"}),
+                    (3, 2),
+                )
+
+    def test_recursive_audit_rejects_wrong_architecture_dependency(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "bin").mkdir()
+            (root / "lib").mkdir()
+            (root / "bin" / "wine64").write_bytes(b"\\x7fELFwine64")
+            (root / "lib" / "libguest.so").write_bytes(b"\\x7fELFguest")
+
+            def fake_run(command, check, capture_output, text):
+                path = Path(command[-1])
+                if "-h" in command:
+                    output = HEADER_X86_64 if path.name == "wine64" else HEADER
+                elif "-l" in command:
+                    output = PROGRAM_HEADERS
+                elif "-dW" in command:
+                    output = "Shared library: [libguest.so]\\n" if path.name == "wine64" else NO_NEEDED
+                else:
+                    raise AssertionError(f"Unexpected readelf arguments: {command}")
+                return subprocess.CompletedProcess(command, 0, output, "")
+
+            with patch.object(auditor.subprocess, "run", side_effect=fake_run):
+                with self.assertRaisesRegex(auditor.AuditError, "Unresolved DT_NEEDED"):
+                    auditor.audit_root(root, "readelf", set())
 
     def test_recursive_audit_rejects_missing_dependency(self) -> None:
         temp, root, fake_run = self._fixture("libnotfound.so")
