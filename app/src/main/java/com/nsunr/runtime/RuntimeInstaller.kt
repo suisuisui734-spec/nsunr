@@ -294,6 +294,7 @@ class RuntimeInstaller(private val context: Context) {
     }
 
     private companion object {
+        const val MIN_RUNTIME_API = 28
         val INSTALL_MONITOR = Any()
         const val INSTALL_LOCK_FILE = "runtime.install.lock"
         const val INSTALL_ID_FILE = ".nsunr-install-id"
