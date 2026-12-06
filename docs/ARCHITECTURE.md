@@ -5,11 +5,25 @@
 | Component | Current behavior | Validation status |
 |---|---|---|
 | Android app | ARM64-only Activity, fullscreen surface, status UI | CI build being validated |
-| Runtime installer | Extracts a packaged TAR.XZ into staging, rejects path traversal, then installs | Code present; no production payload |
+| Runtime installer | Verifies a SHA-256 sidecar, extracts a bounded TAR.XZ into staging, rejects unsafe paths and special entries, then installs with rollback | Code present; no production payload |
 | Game importer | Uses Android SAF, copies into staging, checks for NSUNSR.exe, then swaps directories | Code present; device test pending |
 | Native process bridge | Prepares argv/env before fork; child performs setsid, chdir, execve; stop reaps process group | Code present; runtime launch not enabled |
 | Input HUD | Preview implementation exists | Hidden; no input injection |
 | Display/audio inspection | Detects whether expected files and Android Surface exist | Diagnostic only; not a renderer/audio server |
+
+## Runtime payload packaging contract
+
+The packaging script no longer downloads arbitrary `latest` release assets or combines unrelated Box64/Wine/DXVK archives. It accepts only a locally prepared payload through `NSUNR_RUNTIME_ROOTFS`. The payload must contain `bin/box64` and `bin/wine64`; both launchers must be 64-bit AArch64 ELF files and, when dynamically linked, request Android's `/system/bin/linker64` interpreter. Symlinks and hardlinks are rejected because the Android installer deliberately rejects those TAR entry types.
+
+Run the packager only after the payload has been independently built and audited:
+
+```bash
+NSUNR_RUNTIME_ROOTFS=/absolute/path/to/audited-rootfs ./scripts/prepare_runtime.sh
+```
+
+It creates `app/src/main/assets/rootfs_minimal.tar.xz` and its `rootfs_minimal.tar.xz.sha256` sidecar. The installer verifies the digest before extraction. Archive and expanded-size limits match the Android installer.
+
+This is a supply-chain and ABI admission gate, not proof of Wine functionality. Passing the ELF check does not validate Android linker namespaces, required shared libraries, Box64 guest execution, Wine prefix setup, Vulkan, audio, or the game. Do not add an unverified payload to the repository or enable game launch based on this check alone.
 
 ## Why zero PRoot is a separate runtime problem
 
