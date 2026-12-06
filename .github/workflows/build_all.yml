@@ -106,7 +106,7 @@ jobs:
           test "$audit_status" -eq 2
       - name: Validate runtime packager and APK audit scripts
         run: |
-          bash -n scripts/prepare_runtime.sh
+          bash -n scripts/prepare_runtime.sh scripts/package_runtime_tzst.sh
           python3 -m py_compile scripts/audit_runtime_elf.py scripts/audit_wine_build_script.py scripts/materialize_runtime.py scripts/create_runtime_manifest.py scripts/verify_apk.py
       - name: Run runtime packaging unit tests
         run: python3 -m unittest discover -s scripts/tests -v

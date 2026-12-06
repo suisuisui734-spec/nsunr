@@ -9,7 +9,7 @@ fail() { printf '[tzst][ERROR] %s\n' "$*" >&2; exit 1; }
 
 [[ -n "$ROOTFS" && -d "$ROOTFS" ]] || fail "Usage: $0 <prepared-rootfs> <output-directory>"
 [[ -n "$OUTPUT_DIR" ]] || fail "Output directory is required."
-for tool in tar zstd sha256sum find du stat mktemp install; do
+for tool in tar zstd sha256sum find du stat mktemp install wc awk grep; do
     command -v "$tool" >/dev/null 2>&1 || fail "$tool is required."
 done
 
