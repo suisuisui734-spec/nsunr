@@ -33,8 +33,8 @@ jobs:
       - name: Validate runtime packager and APK audit scripts
         run: |
           bash -n scripts/prepare_runtime.sh
-          python3 -m py_compile scripts/audit_runtime_elf.py scripts/materialize_runtime.py scripts/verify_apk.py
-      - name: Run runtime ELF auditor unit tests
+          python3 -m py_compile scripts/audit_runtime_elf.py scripts/materialize_runtime.py scripts/create_runtime_manifest.py scripts/verify_apk.py
+      - name: Run runtime packaging unit tests
         run: python3 -m unittest discover -s scripts/tests -v
       - name: Run runtime installer unit tests
         run: gradle --no-daemon --stacktrace testDebugUnitTest
