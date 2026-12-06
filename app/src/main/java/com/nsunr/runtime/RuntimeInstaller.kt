@@ -8,6 +8,7 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.apache.commons.compress.compressors.xz.XZCompressorInputStream
 
@@ -18,7 +19,7 @@ class RuntimeInstaller(private val context: Context) {
     private val staging = File(context.filesDir, "rootfs.staging")
     private val backup = File(context.filesDir, "rootfs.previous")
     private val flag = File(context.filesDir, "runtime.version")
-    private val version = "nsunr-runtime-2"
+    private val version = "nsunr-runtime-3"
 
     fun installIfNeeded(onProgress: (Progress) -> Unit): Boolean {
         if (isInstalled()) {
@@ -31,10 +32,17 @@ class RuntimeInstaller(private val context: Context) {
             onProgress(Progress(-1, "APK shell siap; payload runtime ARM64 belum tersedia"))
             return false
         }
+        require(CHECKSUM_ASSET in assetNames) {
+            "Checksum payload tidak tersedia; runtime ditolak"
+        }
 
         val archive = File(context.cacheDir, ASSET_NAME)
+        var installationStarted = false
+        var installationCommitted = false
+        val previousVersion = runCatching { if (flag.isFile) flag.readText() else null }.getOrNull()
         try {
             copyAssetWithLimit(archive, onProgress)
+            verifyArchiveChecksum(archive)
             staging.deleteRecursively()
             check(staging.mkdirs()) { "Direktori staging tidak dapat dibuat" }
 
@@ -42,18 +50,27 @@ class RuntimeInstaller(private val context: Context) {
                 onProgress(Progress(-1, "Mengekstrak: $count entri"))
             }
             validatePayload(staging)
+            installationStarted = true
             installTransactionally()
-            writeVersionAtomically()
+            writeVersionAtomically(version)
+            installationCommitted = true
             backup.deleteRecursively()
 
             onProgress(Progress(100, "Payload runtime berhasil dipasang; kompatibilitas ABI tetap perlu divalidasi"))
             return true
         } catch (error: Exception) {
             staging.deleteRecursively()
-            if (backup.exists()) {
-                if (root.exists()) root.deleteRecursively()
-                check(backup.renameTo(root)) {
-                    "Pemasangan gagal dan pemulihan runtime sebelumnya juga gagal"
+            if (installationStarted && !installationCommitted) {
+                root.deleteRecursively()
+                if (backup.exists()) {
+                    check(backup.renameTo(root)) {
+                        "Pemasangan gagal dan pemulihan runtime sebelumnya juga gagal"
+                    }
+                }
+                if (previousVersion == null) {
+                    flag.delete()
+                } else {
+                    writeVersionAtomically(previousVersion)
                 }
             }
             throw error
@@ -88,6 +105,27 @@ class RuntimeInstaller(private val context: Context) {
                 output.fd.sync()
             }
         }
+    }
+
+    private fun verifyArchiveChecksum(archive: File) {
+        val expected = context.assets.open(CHECKSUM_ASSET).bufferedReader().use {
+            it.readText().trim().substringBefore(' ')
+        }.lowercase()
+        require(expected.matches(Regex("[a-f0-9]{64}"))) {
+            "Format checksum payload tidak valid"
+        }
+
+        val digest = MessageDigest.getInstance("SHA-256")
+        FileInputStream(archive).use { input ->
+            val buffer = ByteArray(BUFFER_SIZE)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        val actual = digest.digest().joinToString("") { "%02x".format(it) }
+        require(actual == expected) { "Checksum SHA-256 payload tidak cocok" }
     }
 
     private fun extractTarXz(archive: File, destination: File, progress: (Int) -> Unit) {
@@ -200,18 +238,13 @@ class RuntimeInstaller(private val context: Context) {
         if (root.exists()) {
             check(root.renameTo(backup)) { "Runtime lama tidak dapat diamankan" }
         }
-        if (!staging.renameTo(root)) {
-            if (backup.exists()) check(backup.renameTo(root)) {
-                "Runtime lama gagal dipulihkan"
-            }
-            error("Direktori runtime baru tidak dapat dipasang")
-        }
+        check(staging.renameTo(root)) { "Direktori runtime baru tidak dapat dipasang" }
     }
 
-    private fun writeVersionAtomically() {
+    private fun writeVersionAtomically(content: String) {
         val temporary = File(context.filesDir, "runtime.version.tmp")
         FileOutputStream(temporary).use { output ->
-            output.write(version.toByteArray(Charsets.UTF_8))
+            output.write(content.toByteArray(Charsets.UTF_8))
             output.fd.sync()
         }
         Files.move(
@@ -224,6 +257,7 @@ class RuntimeInstaller(private val context: Context) {
 
     private companion object {
         const val ASSET_NAME = "rootfs_minimal.tar.xz"
+        const val CHECKSUM_ASSET = "rootfs_minimal.tar.xz.sha256"
         const val BUFFER_SIZE = 64 * 1024
         const val PROGRESS_INTERVAL = 100
         const val EXECUTABLE_BITS = 73
