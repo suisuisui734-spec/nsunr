@@ -21,15 +21,15 @@ class Finding:
 
 
 def _has_absolute_rpath(source: str) -> bool:
-    linker_flags = re.findall(r"-Wl,-rpath(?:=|,)([^\\s\\\"']+)", source)
+    linker_flags = re.findall(r"-Wl,-rpath(?:=|,)([^\s\\"']+)", source)
     if any(value.startswith(("/", "${HOME}", "$HOME")) for value in linker_flags):
         return True
     runtime_path = re.search(
-        r'^\\s*(?:export\\s+)?RUNTIME_PATH=["\\']?([^\\s"\\']+)',
+        r'^\s*(?:export\s+)?RUNTIME_PATH=["\']?([^\s"\']+)',
         source, re.MULTILINE,
     )
     if runtime_path and runtime_path.group(1).startswith(("/", "$HOME/")):
-        return bool(re.search(r"-Wl,-rpath(?:=,)\\$\\{?RUNTIME_PATH", source))
+        return bool(re.search(r"-Wl,-rpath(?:=,)\$\{?RUNTIME_PATH", source))
     return False
 
 
@@ -39,18 +39,18 @@ def audit_text(source: str) -> list[Finding]:
         findings.append(Finding("ABSOLUTE_RPATH", "blocker",
             "Build script embeds an absolute RPATH; app-private relocation is not safe."))
 
-    win_arch = re.search(r'^\\s*export\\s+WIN_ARCH=["\\']?([^\\s"\\']+)',
+    win_arch = re.search(r'^\s*export\s+WIN_ARCH=["\']?([^\s"\']+)',
                          source, re.MULTILINE)
     if win_arch and "i386" in win_arch.group(1).split(","):
         findings.append(Finding("I386_GUEST_REQUESTED", "blocker",
             "Build requests i386 Unix-side components while the current Box64 build has BOX32=OFF."))
 
-    if not re.search(r"^\\s*set\\s+-[^\\n]*e", source, re.MULTILINE):
+    if not re.search(r"^\s*set\s+-[^\n]*e", source, re.MULTILINE):
         findings.append(Finding("NO_FAIL_FAST", "blocker",
             "Build script does not enable shell fail-fast handling."))
 
     apply_commands = list(re.finditer(
-        r"^\\s*(?!#).*?\\bgit\\s+apply\\s+(?!--check\\b)",
+        r"^\s*(?!#).*?\bgit\s+apply\s+(?!--check\b)",
         source, re.MULTILINE,
     ))
     if apply_commands:
@@ -58,18 +58,18 @@ def audit_text(source: str) -> list[Finding]:
             "Patch application is not guarded by an applicability check."))
 
     configure_command = re.search(
-        r"^\\s*(?!#).*?\\b(?:\\./)?configure(?:\\s|$)",
+        r"^\s*(?!#).*?\b(?:\./)?configure(?:\s|$)",
         source, re.MULTILINE,
     )
     if configure_command and apply_commands and configure_command.start() < apply_commands[0].start():
         findings.append(Finding("PATCHES_AFTER_CONFIGURE", "blocker",
             "Android patches are applied after configure; patched sources are not included in feature detection."))
 
-    if re.search(r"^\\s*(?!#).*?\\bcp\\s+-r\\b", source, re.MULTILINE):
+    if re.search(r"^\s*(?!#).*?\bcp\s+-r\b", source, re.MULTILINE):
         findings.append(Finding("UNVERIFIED_COPY_LAYOUT", "warning",
             "Recursive copy commands do not prove the complete runtime dependency closure."))
 
-    if not re.search(r"sha256sum|shasum\\s+-a\\s+256", source):
+    if not re.search(r"sha256sum|shasum\s+-a\s+256", source):
         findings.append(Finding("NO_TOOLCHAIN_OR_SOURCE_DIGEST", "warning",
             "Script itself does not record source/toolchain digests."))
     return findings
