@@ -104,9 +104,9 @@ class RuntimeElfAuditTests(unittest.TestCase):
             root = Path(temp)
             (root / "bin").mkdir()
             (root / "lib").mkdir()
-            (root / "bin" / "box64").write_bytes(b"\\x7fELFbox64")
-            (root / "bin" / "wine64").write_bytes(b"\\x7fELFwine64")
-            (root / "lib" / "libguest.so").write_bytes(b"\\x7fELFguest")
+            (root / "bin" / "box64").write_bytes(b"\x7fELFbox64")
+            (root / "bin" / "wine64").write_bytes(b"\x7fELFwine64")
+            (root / "lib" / "libguest.so").write_bytes(b"\x7fELFguest")
 
             def fake_run(command, check, capture_output, text):
                 path = Path(command[-1])
@@ -119,7 +119,7 @@ class RuntimeElfAuditTests(unittest.TestCase):
                         "box64": "libc.so",
                         "wine64": "libguest.so",
                     }.get(path.name)
-                    output = f"Shared library: [{needed}]\\n" if needed else NO_NEEDED
+                    output = f"Shared library: [{needed}]\n" if needed else NO_NEEDED
                 else:
                     raise AssertionError(f"Unexpected readelf arguments: {command}")
                 return subprocess.CompletedProcess(command, 0, output, "")
@@ -135,8 +135,8 @@ class RuntimeElfAuditTests(unittest.TestCase):
             root = Path(temp)
             (root / "bin").mkdir()
             (root / "lib").mkdir()
-            (root / "bin" / "wine64").write_bytes(b"\\x7fELFwine64")
-            (root / "lib" / "libguest.so").write_bytes(b"\\x7fELFguest")
+            (root / "bin" / "wine64").write_bytes(b"\x7fELFwine64")
+            (root / "lib" / "libguest.so").write_bytes(b"\x7fELFguest")
 
             def fake_run(command, check, capture_output, text):
                 path = Path(command[-1])
@@ -145,7 +145,7 @@ class RuntimeElfAuditTests(unittest.TestCase):
                 elif "-l" in command:
                     output = PROGRAM_HEADERS
                 elif "-dW" in command:
-                    output = "Shared library: [libguest.so]\\n" if path.name == "wine64" else NO_NEEDED
+                    output = "Shared library: [libguest.so]\n" if path.name == "wine64" else NO_NEEDED
                 else:
                     raise AssertionError(f"Unexpected readelf arguments: {command}")
                 return subprocess.CompletedProcess(command, 0, output, "")
