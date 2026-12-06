@@ -5,98 +5,231 @@ import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.apache.commons.compress.compressors.xz.XZCompressorInputStream
 
 class RuntimeInstaller(private val context: Context) {
     data class Progress(val percent: Int, val status: String)
+
     private val root = File(context.filesDir, "rootfs")
+    private val staging = File(context.filesDir, "rootfs.staging")
+    private val backup = File(context.filesDir, "rootfs.previous")
     private val flag = File(context.filesDir, "runtime.version")
-    private val version = "nsunr-runtime-1"
+    private val version = "nsunr-runtime-2"
 
     fun installIfNeeded(onProgress: (Progress) -> Unit): Boolean {
-        if (flag.isFile && flag.readText() == version &&
-            File(root, "bin/box64").canExecute() && File(root, "bin/wine64").canExecute()) {
+        if (isInstalled()) {
             onProgress(Progress(100, "Payload runtime sudah terpasang"))
             return true
         }
 
         val assetNames = context.assets.list("").orEmpty()
-        if ("rootfs_minimal.tar.xz" !in assetNames) {
+        if (ASSET_NAME !in assetNames) {
             onProgress(Progress(-1, "APK shell siap; payload runtime ARM64 belum tersedia"))
             return false
         }
 
-        val archive = File(context.cacheDir, "rootfs_minimal.tar.xz")
-        context.assets.open("rootfs_minimal.tar.xz").use { input ->
-            FileOutputStream(archive).use { output ->
-                val buffer = ByteArray(65536)
-                var total = 0L
-                while (true) {
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    output.write(buffer, 0, count)
-                    total += count
-                    onProgress(Progress(-1, "Menyalin runtime: $total byte"))
-                }
-                output.fd.sync()
-            }
-        }
-
-        val staging = File(context.filesDir, "rootfs.staging")
-        staging.deleteRecursively()
+        val archive = File(context.cacheDir, ASSET_NAME)
         try {
+            copyAssetWithLimit(archive, onProgress)
+            staging.deleteRecursively()
+            check(staging.mkdirs()) { "Direktori staging tidak dapat dibuat" }
+
             extractTarXz(archive, staging) { count ->
                 onProgress(Progress(-1, "Mengekstrak: $count entri"))
             }
-            val box64 = File(staging, "bin/box64")
-            val wine64 = File(staging, "bin/wine64")
-            check(box64.isFile && wine64.isFile) { "Payload tidak lengkap: box64/wine64 tidak ditemukan" }
-            root.deleteRecursively()
-            check(staging.renameTo(root)) { "Tidak dapat memasang direktori runtime" }
-            root.walkTopDown().filter { it.isFile }.forEach { file ->
-                val relative = file.relativeTo(root).invariantSeparatorsPath
-                if (relative.startsWith("bin/") || relative.endsWith(".so") || relative.contains(".so.")) {
-                    file.setExecutable(true, true)
-                }
-            }
-            check(File(root, "bin/box64").canExecute()) { "box64 tidak dapat dieksekusi" }
-            check(File(root, "bin/wine64").canExecute()) { "wine64 tidak dapat dieksekusi" }
-            flag.writeText(version)
+            validatePayload(staging)
+            installTransactionally()
+            writeVersionAtomically()
+            backup.deleteRecursively()
+
+            onProgress(Progress(100, "Payload runtime berhasil dipasang; kompatibilitas ABI tetap perlu divalidasi"))
+            return true
         } catch (error: Exception) {
             staging.deleteRecursively()
+            if (backup.exists()) {
+                if (root.exists()) root.deleteRecursively()
+                check(backup.renameTo(root)) {
+                    "Pemasangan gagal dan pemulihan runtime sebelumnya juga gagal"
+                }
+            }
             throw error
         } finally {
             archive.delete()
         }
-        onProgress(Progress(100, "Payload runtime berhasil diekstrak"))
-        return true
+    }
+
+    private fun isInstalled(): Boolean =
+        flag.isFile &&
+            runCatching { flag.readText() == version }.getOrDefault(false) &&
+            File(root, "bin/box64").isFile &&
+            File(root, "bin/box64").canExecute() &&
+            File(root, "bin/wine64").isFile &&
+            File(root, "bin/wine64").canExecute()
+
+    private fun copyAssetWithLimit(archive: File, onProgress: (Progress) -> Unit) {
+        var total = 0L
+        context.assets.open(ASSET_NAME).use { input ->
+            FileOutputStream(archive).use { output ->
+                val buffer = ByteArray(BUFFER_SIZE)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    require(count.toLong() <= MAX_ARCHIVE_BYTES - total) {
+                        "Arsip runtime melebihi batas ukuran"
+                    }
+                    output.write(buffer, 0, count)
+                    total += count
+                    onProgress(Progress(-1, "Menyalin arsip runtime: $total byte"))
+                }
+                output.fd.sync()
+            }
+        }
     }
 
     private fun extractTarXz(archive: File, destination: File, progress: (Int) -> Unit) {
-        check(destination.mkdirs() || destination.isDirectory)
         val canonicalRoot = destination.canonicalFile.toPath()
-        var extracted = 0
-        TarArchiveInputStream(XZCompressorInputStream(BufferedInputStream(FileInputStream(archive)))).use { tar ->
+        val seenPaths = HashSet<String>()
+        var extractedEntries = 0
+        var extractedBytes = 0L
+
+        TarArchiveInputStream(
+            XZCompressorInputStream(BufferedInputStream(FileInputStream(archive)))
+        ).use { tar ->
             while (true) {
                 val entry = tar.nextTarEntry ?: break
-                val output = File(destination, entry.name)
+                extractedEntries++
+                require(extractedEntries <= MAX_ENTRIES) {
+                    "Jumlah entri arsip melebihi batas"
+                }
+
+                val relativePath = normalizeEntryPath(entry.name) ?: continue
+                require(seenPaths.add(relativePath)) {
+                    "Arsip memiliki path duplikat: $relativePath"
+                }
+
+                val output = File(destination, relativePath)
                 require(output.canonicalFile.toPath().startsWith(canonicalRoot)) {
                     "Path traversal ditolak: ${entry.name}"
                 }
+
                 when {
-                    entry.isDirectory -> check(output.mkdirs() || output.isDirectory)
-                    entry.isFile -> {
-                        val parent = output.parentFile
-                        check(parent != null && (parent.mkdirs() || parent.isDirectory))
-                        FileOutputStream(output).use { tar.copyTo(it) }
-                        if ((entry.mode and 73) != 0) output.setExecutable(true, true)
+                    entry.isDirectory -> {
+                        check(output.mkdirs() || output.isDirectory) {
+                            "Direktori tidak dapat dibuat: $relativePath"
+                        }
                     }
+                    entry.isFile -> {
+                        require(entry.size >= 0L && entry.size <= MAX_SINGLE_FILE_BYTES) {
+                            "Ukuran file arsip tidak valid: $relativePath"
+                        }
+                        require(entry.size <= MAX_EXTRACTED_BYTES - extractedBytes) {
+                            "Ukuran hasil ekstraksi melebihi batas"
+                        }
+                        val parent = output.parentFile
+                        check(parent != null && (parent.mkdirs() || parent.isDirectory)) {
+                            "Direktori induk tidak dapat dibuat: $relativePath"
+                        }
+
+                        var written = 0L
+                        FileOutputStream(output).use { sink ->
+                            val buffer = ByteArray(BUFFER_SIZE)
+                            while (true) {
+                                val count = tar.read(buffer)
+                                if (count < 0) break
+                                require(count.toLong() <= entry.size - written) {
+                                    "Data file melampaui ukuran header: $relativePath"
+                                }
+                                sink.write(buffer, 0, count)
+                                written += count
+                            }
+                            sink.fd.sync()
+                        }
+                        require(written == entry.size) {
+                            "File arsip terpotong: $relativePath"
+                        }
+                        extractedBytes += written
+                        if ((entry.mode and EXECUTABLE_BITS) != 0) {
+                            check(output.setExecutable(true, true)) {
+                                "Izin eksekusi tidak dapat diatur: $relativePath"
+                            }
+                        }
+                    }
+                    else -> throw IOException("Tipe entri arsip tidak didukung: $relativePath")
                 }
-                extracted++
-                if (extracted % 100 == 0) progress(extracted)
+
+                if (extractedEntries % PROGRESS_INTERVAL == 0) progress(extractedEntries)
             }
         }
-        progress(extracted)
+        progress(extractedEntries)
+    }
+
+    private fun normalizeEntryPath(rawPath: String): String? {
+        require(rawPath.isNotBlank() && '\\u0000' !in rawPath && '\\\\' !in rawPath) {
+            "Nama entri arsip tidak valid"
+        }
+        require(!rawPath.startsWith("/")) { "Path absolut ditolak: $rawPath" }
+
+        var path = rawPath
+        while (path.startsWith("./")) path = path.substring(2)
+        path = path.trimEnd('/')
+        if (path.isEmpty() || path == ".") return null
+
+        val segments = path.split('/')
+        require(segments.none { it.isEmpty() || it == "." || it == ".." }) {
+            "Path traversal ditolak: $rawPath"
+        }
+        return segments.joinToString("/")
+    }
+
+    private fun validatePayload(directory: File) {
+        val box64 = File(directory, "bin/box64")
+        val wine64 = File(directory, "bin/wine64")
+        require(box64.isFile && wine64.isFile) {
+            "Payload tidak lengkap: bin/box64 dan bin/wine64 wajib tersedia"
+        }
+        check(box64.setExecutable(true, true)) { "Izin eksekusi box64 gagal" }
+        check(wine64.setExecutable(true, true)) { "Izin eksekusi wine64 gagal" }
+    }
+
+    private fun installTransactionally() {
+        backup.deleteRecursively()
+        if (root.exists()) {
+            check(root.renameTo(backup)) { "Runtime lama tidak dapat diamankan" }
+        }
+        if (!staging.renameTo(root)) {
+            if (backup.exists()) check(backup.renameTo(root)) {
+                "Runtime lama gagal dipulihkan"
+            }
+            error("Direktori runtime baru tidak dapat dipasang")
+        }
+    }
+
+    private fun writeVersionAtomically() {
+        val temporary = File(context.filesDir, "runtime.version.tmp")
+        FileOutputStream(temporary).use { output ->
+            output.write(version.toByteArray(Charsets.UTF_8))
+            output.fd.sync()
+        }
+        Files.move(
+            temporary.toPath(),
+            flag.toPath(),
+            StandardCopyOption.REPLACE_EXISTING,
+            StandardCopyOption.ATOMIC_MOVE
+        )
+    }
+
+    private companion object {
+        const val ASSET_NAME = "rootfs_minimal.tar.xz"
+        const val BUFFER_SIZE = 64 * 1024
+        const val PROGRESS_INTERVAL = 100
+        const val EXECUTABLE_BITS = 73
+        const val MAX_ENTRIES = 200_000
+        const val MAX_ARCHIVE_BYTES = 4L * 1024L * 1024L * 1024L
+        const val MAX_EXTRACTED_BYTES = 12L * 1024L * 1024L * 1024L
+        const val MAX_SINGLE_FILE_BYTES = 4L * 1024L * 1024L * 1024L
     }
 }
