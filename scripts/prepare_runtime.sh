@@ -11,7 +11,7 @@ log() { printf '[runtime] %s\n' "$*"; }
 fail() { printf '[runtime][ERROR] %s\n' "$*" >&2; exit 1; }
 
 [[ -n "$INPUT_ROOTFS" && -d "$INPUT_ROOTFS" ]] || fail "Set NSUNR_RUNTIME_ROOTFS ke direktori payload yang sudah diaudit."
-for tool in tar xz sha256sum readelf find du install awk grep sed stat; do
+for tool in tar xz sha256sum readelf find du install awk grep stat; do
     command -v "$tool" >/dev/null 2>&1 || fail "$tool tidak tersedia"
 done
 
@@ -36,7 +36,7 @@ validate_android_elf() {
 
     program_headers="$(readelf -l "$binary" 2>/dev/null)" ||
         fail "Tidak dapat membaca program headers: $binary"
-    interpreter="$(sed -n 's/.*Requesting program interpreter: \\(.*\\)]/\\1/p' <<<"$program_headers")"
+    interpreter="$(awk -F'[][]' '/Requesting program interpreter/ { sub(/^.*interpreter: /, "", $2); print $2 }' <<<"$program_headers")"
     if [[ -n "$interpreter" && "$interpreter" != "/system/bin/linker64" ]]; then
         fail "$binary memakai interpreter '$interpreter', bukan Android Bionic linker."
     fi
@@ -58,10 +58,6 @@ xz -t "$TEMP_ARCHIVE"
 ARCHIVE_BYTES="$(stat -c '%s' "$TEMP_ARCHIVE")"
 (( ARCHIVE_BYTES <= MAX_ARCHIVE_BYTES )) || fail "Arsip terkompresi melebihi batas 4 GiB."
 
-(
-    cd "$ASSET_DIR"
-    sha256sum "$(basename "$TEMP_ARCHIVE")" > "$TEMP_CHECKSUM"
-)
 mv -f "$TEMP_ARCHIVE" "$FINAL_ARCHIVE"
 # Sidecar menyimpan checksum arsip dengan nama final agar mudah diverifikasi.
 printf '%s  %s\n' "$(sha256sum "$FINAL_ARCHIVE" | awk '{print $1}')" "$(basename "$FINAL_ARCHIVE")" > "$TEMP_CHECKSUM"
