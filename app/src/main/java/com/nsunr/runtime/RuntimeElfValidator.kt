@@ -22,9 +22,17 @@ internal object RuntimeElfValidator {
     private const val ET_EXEC = 2
     private const val ET_DYN = 3
     private const val EM_AARCH64 = 183
+    private const val EM_X86_64 = 62
 
     @Throws(IOException::class, IllegalArgumentException::class)
-    fun requireAarch64Executable(file: File) {
+    fun requireAarch64Executable(file: File) =
+        requireElf64Executable(file, EM_AARCH64, "AArch64")
+
+    @Throws(IOException::class, IllegalArgumentException::class)
+    fun requireX86_64Executable(file: File) =
+        requireElf64Executable(file, EM_X86_64, "x86_64")
+
+    private fun requireElf64Executable(file: File, expectedMachine: Int, architecture: String) {
         require(file.isFile) { "Runtime executable is missing: ${file.path}" }
         require(file.length() >= ELF_HEADER_SIZE) {
             "Runtime executable has a truncated ELF header: ${file.path}"
@@ -72,8 +80,8 @@ internal object RuntimeElfValidator {
         require(type == ET_EXEC || type == ET_DYN) {
             "Runtime entry point is not an executable/shared ELF: ${file.path}"
         }
-        require(machine == EM_AARCH64) {
-            "Runtime executable is not AArch64 (e_machine=$machine): ${file.path}"
+        require(machine == expectedMachine) {
+            "Runtime executable is not $architecture (e_machine=$machine): ${file.path}"
         }
     }
 
