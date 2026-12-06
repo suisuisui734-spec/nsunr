@@ -56,11 +56,12 @@ class RuntimeInstallRecoveryTest {
             root.resolve("bin").mkdirs()
             root.resolve("bin/box64").writeText("new-box64")
             root.resolve("bin/wine64").writeText("new-wine")
+            root.resolve(".nsunr-install-id").writeText("generation-123")
             root.resolve("bin/box64").setExecutable(true, true)
             root.resolve("bin/wine64").setExecutable(true, true)
             backup.mkdirs()
             backup.resolve("old").writeText("old")
-            flag.writeText("new-version")
+            flag.writeText("new-version:generation-123")
 
             RuntimeInstallRecovery.recover(root, backup, flag, "new-version")
 
