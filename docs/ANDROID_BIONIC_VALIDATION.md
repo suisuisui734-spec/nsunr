@@ -23,8 +23,11 @@ payload file, recording its relative path and size. These checks reduce
 packaging mistakes, but they do not model every Android linker namespace rule,
 API-level availability, runtime `dlopen()`, or behavior of Box64/Wine.
 
-No runtime payload is currently admitted as device-validated evidence by this
-document. The manifest establishes payload file identity, not source provenance:
+The current Box64 Android build candidate targets API 28 because the pinned
+Box64 revision calls Bionic pthread APIs introduced in Android 9 (API 28).
+The APK may retain a lower install minimum, but RuntimeInstaller must refuse to
+install/start this runtime below API 28. No runtime payload is currently
+admitted as device-validated evidence by this document. The manifest establishes payload file identity, not source provenance:
 release engineering must still record exact upstream revisions, build flags,
 NDK version, Android API target, and build environment before a payload can be
 called reproducible.
