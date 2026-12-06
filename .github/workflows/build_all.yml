@@ -34,6 +34,8 @@ jobs:
         run: |
           bash -n scripts/prepare_runtime.sh
           python3 -m py_compile scripts/verify_apk.py
+      - name: Run runtime installer unit tests
+        run: gradle --no-daemon --stacktrace testDebugUnitTest
       - name: Build Android APK shell
         run: gradle --no-daemon --stacktrace assembleDebug
       - name: Audit APK structure and native ABI
