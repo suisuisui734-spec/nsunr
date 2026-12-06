@@ -15,6 +15,7 @@ import java.security.MessageDigest
 import java.util.UUID
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.apache.commons.compress.compressors.xz.XZCompressorInputStream
+import com.github.luben.zstd.ZstdInputStream
 
 class RuntimeInstaller(private val context: Context) {
     data class Progress(val percent: Int, val status: String)
