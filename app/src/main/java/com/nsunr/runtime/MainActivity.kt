@@ -2,6 +2,8 @@ package com.nsunr.runtime
 
 import android.app.Activity
 import android.content.Intent
+import android.database.Cursor
+import android.provider.OpenableColumns
 import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
@@ -24,6 +26,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var progress: ProgressBar
     private lateinit var importButton: Button
     private lateinit var launchButton: Button
+    private lateinit var runtimeButton: Button
     private lateinit var surface: SurfaceView
     private lateinit var installer: RuntimeInstaller
     private lateinit var gameImporter: GameDataImporter
@@ -61,11 +64,19 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             text = "Jalankan game (belum siap)"
             isEnabled = false
         }
+        runtimeButton = Button(this).apply {
+            text = "Impor payload .tzst"
+            setOnClickListener { chooseRuntimePayload() }
+        }
 
         val buttonRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            addView(importButton, LinearLayout.LayoutParams(0, 52, 1f))
-            addView(launchButton, LinearLayout.LayoutParams(0, 52, 1f))
+            orientation = LinearLayout.VERTICAL
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                addView(importButton, LinearLayout.LayoutParams(0, 52, 1f))
+                addView(launchButton, LinearLayout.LayoutParams(0, 52, 1f))
+            }, LinearLayout.LayoutParams(-1, 52))
+            addView(runtimeButton, LinearLayout.LayoutParams(-1, 48))
         }
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -136,7 +147,12 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     @Deprecated("Uses the platform document-tree picker for broad API 26 compatibility")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != REQUEST_GAME_FOLDER || resultCode != RESULT_OK) return
+        if (resultCode != RESULT_OK) return
+        if (requestCode == REQUEST_RUNTIME_PAYLOAD) {
+            installSelectedRuntime(data)
+            return
+        }
+        if (requestCode != REQUEST_GAME_FOLDER) return
         val uri: Uri = data?.data ?: return
 
         try {
@@ -178,6 +194,73 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                     importButton.isEnabled = true
                     status.text = "Impor game gagal: ${error.message}"
                     progress.visibility = View.GONE
+                }
+            }
+        }
+    }
+
+
+    private fun chooseRuntimePayload() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+        }
+        startActivityForResult(intent, REQUEST_RUNTIME_PAYLOAD)
+    }
+
+    private fun installSelectedRuntime(data: Intent?) {
+        val selected = ArrayList<Uri>()
+        data?.clipData?.let { clip ->
+            for (i in 0 until clip.itemCount) selected.add(clip.getItemAt(i).uri)
+        } ?: data?.data?.let { selected.add(it) }
+        if (selected.size != 2) {
+            status.text = "Pilih dua file sekaligus: payload .tzst dan checksum .sha256"
+            return
+        }
+        fun nameOf(uri: Uri): String {
+            var cursor: Cursor? = null
+            return try {
+                cursor = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                if (cursor != null && cursor.moveToFirst()) {
+                    cursor.getString(cursor.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)).orEmpty()
+                } else ""
+            } finally {
+                cursor?.close()
+            }
+        }
+        val archive = selected.firstOrNull { nameOf(it).endsWith(".tzst", true) }
+        val checksum = selected.firstOrNull { nameOf(it).endsWith(".sha256", true) }
+        if (archive == null || checksum == null) {
+            status.text = "Format file salah: wajib satu .tzst dan satu .sha256"
+            return
+        }
+        runtimeButton.isEnabled = false
+        progress.visibility = View.VISIBLE
+        progress.isIndeterminate = true
+        status.text = "Memverifikasi dan memasang runtime..."
+        thread(name = "external-runtime-installer") {
+            try {
+                val installed = installer.installExternalPayload(archive, checksum) { update ->
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) status.text = update.status
+                    }
+                }
+                runtimePayloadInstalled = installed
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    runtimeButton.isEnabled = true
+                    status.text = if (installed) {
+                        "Payload terpasang; Wine dan backend belum tervalidasi"
+                    } else "Payload tidak terpasang"
+                    updateLaunchState()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    runtimeButton.isEnabled = true
+                    status.text = "Instalasi payload gagal: ${error.message}"
                 }
             }
         }
@@ -234,5 +317,6 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
     private companion object {
         const val REQUEST_GAME_FOLDER = 4102
+        const val REQUEST_RUNTIME_PAYLOAD = 4103
     }
 }
