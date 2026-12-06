@@ -7,25 +7,36 @@ INPUT_ROOTFS="${NSUNR_RUNTIME_ROOTFS:-}"
 MAX_ARCHIVE_BYTES=$((4 * 1024 * 1024 * 1024))
 MAX_ROOTFS_BYTES=$((12 * 1024 * 1024 * 1024))
 
-log() { printf '[runtime] %s\n' "$*"; }
-fail() { printf '[runtime][ERROR] %s\n' "$*" >&2; exit 1; }
+log() { printf '[runtime] %s\\n' "$*"; }
+fail() { printf '[runtime][ERROR] %s\\n' "$*" >&2; exit 1; }
 
 [[ -n "$INPUT_ROOTFS" && -d "$INPUT_ROOTFS" ]] || fail "Set NSUNR_RUNTIME_ROOTFS ke direktori payload yang sudah diaudit."
-for tool in tar xz sha256sum readelf find du install awk grep stat python3; do
+for tool in tar xz sha256sum readelf find du install awk grep stat python3 mktemp; do
     command -v "$tool" >/dev/null 2>&1 || fail "$tool tidak tersedia"
 done
 
 INPUT_ROOTFS="$(cd "$INPUT_ROOTFS" && pwd -P)"
 [[ -f "$INPUT_ROOTFS/bin/box64" && -f "$INPUT_ROOTFS/bin/wine64" ]] ||
-    fail "Payload wajib memiliki bin/box64 dan bin/wine64."
+    fail "Payload sumber wajib memiliki bin/box64 dan bin/wine64."
 
-# Installer Android menolak symlink dan hardlink; paket harus mengikuti kontrak yang sama.
-SYMLINK="$(find "$INPUT_ROOTFS" -type l -print -quit)"
-[[ -z "$SYMLINK" ]] || fail "Symlink tidak didukung oleh installer: $SYMLINK"
-HARDLINK="$(find "$INPUT_ROOTFS" -type f -links +1 -print -quit)"
-[[ -z "$HARDLINK" ]] || fail "Hardlink tidak didukung oleh installer: $HARDLINK"
+WORK_DIR="$(mktemp -d)"
+trap 'rm -rf "$WORK_DIR"' EXIT
+PACKAGED_ROOTFS="$WORK_DIR/rootfs"
 
-ROOTFS_BYTES="$(du -sb "$INPUT_ROOTFS" | awk '{print $1}')"
+# Resolve only symlinks whose final target remains inside the source root.
+# Hardlinks are copied as independent files. The Android installer can then
+# keep rejecting all link entries without making ordinary Wine layouts unusable.
+log "Materialisasi payload: dereference symlink internal dan salin hardlink."
+python3 "$ROOT_DIR/scripts/materialize_runtime.py" \
+    --source "$INPUT_ROOTFS" \
+    --destination "$PACKAGED_ROOTFS" \
+    --max-entries 200000 \
+    --max-bytes "$MAX_ROOTFS_BYTES"
+
+[[ -f "$PACKAGED_ROOTFS/bin/box64" && -f "$PACKAGED_ROOTFS/bin/wine64" ]] ||
+    fail "Payload hasil materialisasi kehilangan bin/box64 atau bin/wine64."
+
+ROOTFS_BYTES="$(du -sb "$PACKAGED_ROOTFS" | awk '{print $1}')"
 (( ROOTFS_BYTES <= MAX_ROOTFS_BYTES )) || fail "Payload mentah melebihi batas 12 GiB."
 
 validate_android_elf() {
@@ -42,28 +53,27 @@ validate_android_elf() {
     fi
 }
 
-validate_android_elf "$INPUT_ROOTFS/bin/box64"
-validate_android_elf "$INPUT_ROOTFS/bin/wine64"
+validate_android_elf "$PACKAGED_ROOTFS/bin/box64"
+validate_android_elf "$PACKAGED_ROOTFS/bin/wine64"
 
-# Audit every ELF and its declared dependency closure before packaging.
-python3 "$ROOT_DIR/scripts/audit_runtime_elf.py" --rootfs "$INPUT_ROOTFS"
+# Audit every ELF and its declared dependency closure after symlink flattening.
+python3 "$ROOT_DIR/scripts/audit_runtime_elf.py" --rootfs "$PACKAGED_ROOTFS"
 
 mkdir -p "$ASSET_DIR"
 TEMP_ARCHIVE="$ASSET_DIR/rootfs_minimal.tar.xz.tmp"
 FINAL_ARCHIVE="$ASSET_DIR/rootfs_minimal.tar.xz"
 TEMP_CHECKSUM="$ASSET_DIR/rootfs_minimal.tar.xz.sha256.tmp"
 FINAL_CHECKSUM="$ASSET_DIR/rootfs_minimal.tar.xz.sha256"
-trap 'rm -f "$TEMP_ARCHIVE" "$TEMP_CHECKSUM"' EXIT
+trap 'rm -rf "$WORK_DIR"; rm -f "$TEMP_ARCHIVE" "$TEMP_CHECKSUM"' EXIT
 
 log "Membuat arsip dari payload lokal yang telah diaudit; tidak mengunduh rilis latest."
-tar --format=posix -cJf "$TEMP_ARCHIVE" -C "$INPUT_ROOTFS" .
+tar --format=posix -cJf "$TEMP_ARCHIVE" -C "$PACKAGED_ROOTFS" .
 xz -t "$TEMP_ARCHIVE"
 ARCHIVE_BYTES="$(stat -c '%s' "$TEMP_ARCHIVE")"
 (( ARCHIVE_BYTES <= MAX_ARCHIVE_BYTES )) || fail "Arsip terkompresi melebihi batas 4 GiB."
 
 mv -f "$TEMP_ARCHIVE" "$FINAL_ARCHIVE"
-# Sidecar menyimpan checksum arsip dengan nama final agar mudah diverifikasi.
-printf '%s  %s\n' "$(sha256sum "$FINAL_ARCHIVE" | awk '{print $1}')" "$(basename "$FINAL_ARCHIVE")" > "$TEMP_CHECKSUM"
+printf '%s  %s\\n' "$(sha256sum "$FINAL_ARCHIVE" | awk '{print $1}')" "$(basename "$FINAL_ARCHIVE")" > "$TEMP_CHECKSUM"
 mv -f "$TEMP_CHECKSUM" "$FINAL_CHECKSUM"
 trap - EXIT
 
