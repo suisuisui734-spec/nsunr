@@ -25,7 +25,7 @@ ANDROID_SYSTEM_LIBS = frozenset({
 ELF_MAGIC = b"\x7fELF"
 NEEDED_RE = re.compile(r"Shared library: \[(.*?)\]")
 PATH_RE = re.compile(r"(?:Library rpath|Library runpath): \[(.*?)\]")
-INTERPRETER_RE = re.compile(r"Requesting program interpreter:\s*\[(.*?)\]")
+INTERPRETER_RE = re.compile(r"Requesting program interpreter:\s*([^\]\s]+)")
 
 
 class AuditError(RuntimeError):
