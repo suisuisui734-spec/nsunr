@@ -20,6 +20,19 @@ class RuntimeElfValidatorTest {
     }
 
     @Test
+    fun acceptsX8664WineGuestAndRejectsAarch64ForThatRole() {
+        val wineGuest = fixture(type = 2, machine = 62)
+        val wrongArchitecture = fixture(type = 2, machine = 183)
+        try {
+            RuntimeElfValidator.requireX86_64Executable(wineGuest)
+            assertRejectedX86_64(wrongArchitecture)
+        } finally {
+            wineGuest.delete()
+            wrongArchitecture.delete()
+        }
+    }
+
+    @Test
     fun rejectsNonElfAndTruncatedFiles() {
         val notElf = Files.createTempFile("runtime-not-elf", ".bin").toFile()
         val truncated = Files.createTempFile("runtime-truncated", ".bin").toFile()
@@ -84,6 +97,15 @@ class RuntimeElfValidatorTest {
             fail("Expected invalid ELF header to be rejected")
         } catch (_: IllegalArgumentException) {
             // Expected: runtime entry points must be valid AArch64 ELF files.
+        }
+    }
+
+    private fun assertRejectedX86_64(file: File) {
+        try {
+            RuntimeElfValidator.requireX86_64Executable(file)
+            fail("Expected non-x86_64 ELF header to be rejected")
+        } catch (_: IllegalArgumentException) {
+            // Expected: Wine's Unix entry point must be x86_64 for Box64.
         }
     }
 
