@@ -1,0 +1,88 @@
+#!/usr/bin/env python3
+"""Static admission audit for the pinned Android/Bionic Wine build script.
+
+This tool intentionally does not execute the upstream shell script. It reports
+known portability/reproducibility blockers so CI can detect upstream drift
+before a separate, hardened build wrapper is implemented.
+"""
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+
+@dataclass(frozen=True)
+class Finding:
+    code: str
+    severity: str
+    message: str
+
+
+def audit_text(source: str) -> list[Finding]:
+    findings: list[Finding] = []
+    if re.search(r"-Wl,-rpath=(?:/|\$\{?HOME)", source):
+        findings.append(Finding(
+            "ABSOLUTE_RPATH", "blocker",
+            "Build script embeds an absolute RPATH; app-private relocation is not safe.",
+        ))
+    win_arch = re.search(r'^\s*export\s+WIN_ARCH=["\']?([^\s"\']+)', source, re.MULTILINE)
+    if win_arch and "i386" in win_arch.group(1).split(","):
+        findings.append(Finding(
+            "I386_GUEST_REQUESTED", "blocker",
+            "Build requests i386 Unix-side components while the current Box64 build has BOX32=OFF.",
+        ))
+    if not re.search(r"^\s*set\s+-[^\n]*e", source, re.MULTILINE):
+        findings.append(Finding(
+            "NO_FAIL_FAST", "blocker",
+            "Build script does not enable shell fail-fast handling.",
+        ))
+    if re.search(r"\bgit\s+apply\s+(?!--check\b)", source):
+        findings.append(Finding(
+            "UNCHECKED_PATCH_APPLICATION", "warning",
+            "Patch application is not preceded by an applicability check in the same command flow.",
+        ))
+    if re.search(r"\bcp\s+-r\b", source):
+        findings.append(Finding(
+            "UNVERIFIED_COPY_LAYOUT", "warning",
+            "Recursive copy commands do not prove the complete runtime dependency closure.",
+        ))
+    if not re.search(r"sha256sum|shasum\s+-a\s+256", source):
+        findings.append(Finding(
+            "NO_TOOLCHAIN_OR_SOURCE_DIGEST", "warning",
+            "Script itself does not record source/toolchain digests.",
+        ))
+    return findings
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("script", type=Path, help="Pinned upstream Wine build script")
+    parser.add_argument(
+        "--fail-on-warning", action="store_true",
+        help="Return failure for warnings as well as blockers",
+    )
+    args = parser.parse_args()
+    try:
+        source = args.script.read_text(encoding="utf-8")
+    except OSError as exc:
+        print(f"[wine-script-audit][ERROR] {exc}", file=sys.stderr)
+        return 1
+
+    findings = audit_text(source)
+    if not findings:
+        print("[wine-script-audit] No known static blockers detected.")
+        return 0
+
+    for finding in findings:
+        print(f"[{finding.severity.upper()}] {finding.code}: {finding.message}")
+    blockers = any(item.severity == "blocker" for item in findings)
+    warnings = any(item.severity == "warning" for item in findings)
+    print(f"[wine-script-audit] findings={len(findings)} blockers={sum(x.severity == 'blocker' for x in findings)}")
+    return 2 if blockers or (args.fail_on_warning and warnings) else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
