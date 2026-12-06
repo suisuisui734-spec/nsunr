@@ -33,12 +33,9 @@ bool isOverriddenEnvironment(const std::string& item) {
     constexpr std::string_view overridden[] = {
         "HOME", "WINEPREFIX", "WINELOADER", "WINESERVER",
         "BOX64_LD_LIBRARY_PATH", "LD_LIBRARY_PATH", "TMPDIR",
-        "XDG_RUNTIME_DIR", "DISPLAY", "PULSE_SERVER", "PATH",
-        "BOX64_DYNAREC_BIGBLOCK", "BOX64_DYNAREC_SAFEFLAGS",
-        "BOX64_DYNAREC_FASTNAN", "BOX64_DYNAREC_FASTROUND",
-        "BOX64_DYNAREC_STRONGMEM", "BOX64_PREFER_WRAPPED",
+        "XDG_RUNTIME_DIR", "PATH",
         "WINEDEBUG", "BOX64_LOG", "BOX64_NOBANNER",
-        "DXVK_LOG_LEVEL", "MESA_NO_ERROR", "DXVK_FRAME_RATE"
+        "DXVK_LOG_LEVEL"
     };
     for (const auto candidate : overridden) {
         if (key == candidate) return true;
@@ -64,21 +61,11 @@ std::vector<std::string> makeEnvironment(const std::string& root) {
         {"LD_LIBRARY_PATH", libraryPath},
         {"TMPDIR", temporaryPath},
         {"XDG_RUNTIME_DIR", temporaryPath},
-        {"DISPLAY", ":0"},
-        {"PULSE_SERVER", "127.0.0.1"},
         {"PATH", root + "/bin:/system/bin:/system/xbin"},
-        {"BOX64_DYNAREC_BIGBLOCK", "1"},
-        {"BOX64_DYNAREC_SAFEFLAGS", "0"},
-        {"BOX64_DYNAREC_FASTNAN", "1"},
-        {"BOX64_DYNAREC_FASTROUND", "1"},
-        {"BOX64_DYNAREC_STRONGMEM", "0"},
-        {"BOX64_PREFER_WRAPPED", "1"},
         {"WINEDEBUG", "-all"},
         {"BOX64_LOG", "0"},
         {"BOX64_NOBANNER", "1"},
-        {"DXVK_LOG_LEVEL", "none"},
-        {"MESA_NO_ERROR", "1"},
-        {"DXVK_FRAME_RATE", "30"}
+        {"DXVK_LOG_LEVEL", "none"}
     };
 
     values.reserve(values.size() + (sizeof(overrides) / sizeof(overrides[0])));
