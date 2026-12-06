@@ -1,0 +1,46 @@
+name: NSUNR Android Build
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK components
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;26.1.10909125" "cmake;3.22.1"
+      - name: Install packaging tools
+        run: sudo apt-get update && sudo apt-get install -y curl jq xz-utils unzip
+      - name: Install Gradle
+        run: |
+          curl --fail --location https://services.gradle.org/distributions/gradle-8.9-bin.zip -o "$RUNNER_TEMP/gradle.zip"
+          unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/gradle-8.9/bin" >> "$GITHUB_PATH"
+      - name: Prepare ARM64 runtime
+        env:
+          BOX64_RELEASE_REPO: ${{ vars.BOX64_RELEASE_REPO }}
+          WINE_RELEASE_REPO: ${{ vars.WINE_RELEASE_REPO }}
+          DXVK_SAREK_RELEASE_REPO: ${{ vars.DXVK_SAREK_RELEASE_REPO }}
+          BOX64_ASSET_PATTERN: ${{ vars.BOX64_ASSET_PATTERN }}
+          WINE_ASSET_PATTERN: ${{ vars.WINE_ASSET_PATTERN }}
+          DXVK_ASSET_PATTERN: ${{ vars.DXVK_ASSET_PATTERN }}
+        run: bash scripts/prepare_runtime.sh
+      - name: Build APK
+        run: gradle --no-daemon assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nsunr-debug-build
+          path: |
+            app/build/outputs/apk/debug/*.apk
+            app/src/main/assets/rootfs_minimal.tar.xz
+          if-no-files-found: error
+          retention-days: 14
