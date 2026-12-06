@@ -30,6 +30,8 @@ jobs:
           curl --fail --location --retry 3 https://services.gradle.org/distributions/gradle-8.9-bin.zip -o "$RUNNER_TEMP/gradle.zip"
           unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/gradle-8.9/bin" >> "$GITHUB_PATH"
+      - name: Validate runtime packager syntax
+        run: bash -n scripts/prepare_runtime.sh
       - name: Build Android APK shell
         run: gradle --no-daemon --stacktrace assembleDebug
       - uses: actions/upload-artifact@v4
