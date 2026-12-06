@@ -1,0 +1,45 @@
+# Architecture and Validation Gates
+
+## Implemented shell
+
+| Component | Current behavior | Validation status |
+|---|---|---|
+| Android app | ARM64-only Activity, fullscreen surface, status UI | CI build being validated |
+| Runtime installer | Extracts a packaged TAR.XZ into staging, rejects path traversal, then installs | Code present; no production payload |
+| Game importer | Uses Android SAF, copies into staging, checks for NSUNSR.exe, then swaps directories | Code present; device test pending |
+| Native process bridge | Prepares argv/env before fork; child performs setsid, chdir, execve; stop reaps process group | Code present; runtime launch not enabled |
+| Input HUD | Preview implementation exists | Hidden; no input injection |
+| Display/audio inspection | Detects whether expected files and Android Surface exist | Diagnostic only; not a renderer/audio server |
+
+## Why zero PRoot is a separate runtime problem
+
+Android applications use Bionic and Android's linker environment. Many Linux ARM64 tools and Wine distributions target glibc and a Linux userspace. CPU architecture matching (AArch64) alone does not guarantee ELF interpreter, libc, syscall, filesystem, or shared-library compatibility.
+
+Box64 is an x86-64-on-ARM64 user-mode translator, not a replacement for the Linux userspace ABI. A native Termux Box64 build is documented as experimental and is explicitly not a direct way to execute arbitrary Linux binaries. Therefore, an unmodified Box64 release plus an unmodified Wine archive cannot be assumed to form a no-PRoot runtime.
+
+Before enabling game launch, a curated payload must pass all of these checks:
+
+1. Box64 executable is an Android/Bionic ARM64 ELF with an Android-compatible interpreter and dependencies.
+2. Wine's ELF interpreter, libc, loader, and dependent libraries are resolved by the chosen no-PRoot strategy.
+3. Windows x86-64 guest execution works under Box64 with the exact Wine build.
+4. Graphics path is connected to a real Android surface/Vulkan implementation; a SurfaceView by itself does not provide X11.
+5. Audio path is connected end-to-end; finding a PulseAudio binary is not sufficient.
+6. Input events from touch/gamepad are delivered into the guest window/input subsystem.
+7. Smoke tests and sustained tests pass on the target MediaTek/Mali device.
+
+## Launcher process model
+
+The parent prepares C++ strings, argv and envp before fork(). The child path is intentionally limited to async-signal-safe operations before execve(), avoiding heap allocation and setenv() after fork in a multi-threaded Android process. A mutex protects the parent-side child PID, and an exited child is reaped before another launch can be accepted.
+
+The process bridge is not currently called from the UI. This is deliberate: launch stays disabled until the runtime, display and audio paths are validated.
+
+## Performance policy
+
+Do not pin threads to assumed CPU core IDs or use speculative Box64 dynarec flags before measuring the target device. Android scheduling, thermal control and vendor cpusets affect the effective CPU topology. Establish baseline frame pacing, CPU/GPU load, memory pressure and thermals first; only then add per-device tuning.
+
+## Test matrix still required
+
+- Installer: missing archive, truncated archive, malicious ../ entry, missing Box64/Wine, interrupted extraction.
+- Game import: cancelled picker, revoked URI grant, duplicate names, unreadable document, interrupted copy, missing NSUNSR.exe, recovery after process death during directory swap.
+- Native process: invalid path, missing executable, rapid start/stop, process exits before stop, Activity pause/destroy.
+- Device: clean install, offline behavior, storage pressure, thermal soak, repeated launch/exit.
