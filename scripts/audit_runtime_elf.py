@@ -24,6 +24,8 @@ ANDROID_SYSTEM_LIBS = frozenset({
 })
 ELF_MAGIC = b"\x7fELF"
 ANDROID_SYSTEM_SEARCH_PATHS = frozenset({"/system/lib64"})
+MACHINE_AARCH64 = "AArch64"
+MACHINE_X86_64 = "Advanced Micro Devices X86-64"
 NEEDED_RE = re.compile(r"Shared library: \[(.*?)\]")
 PATH_RE = re.compile(r"(?:Library rpath|Library runpath): \[(.*?)\]")
 INTERPRETER_RE = re.compile(r"Requesting program interpreter:\s*([^\]\s]+)")
@@ -39,6 +41,7 @@ class ElfInfo:
     needed: tuple[str, ...]
     search_paths: tuple[str, ...]
     interpreter: str | None
+    machine: str
 
 
 def run_readelf(readelf: str, *args: str) -> str:
@@ -54,13 +57,16 @@ def run_readelf(readelf: str, *args: str) -> str:
     return result.stdout
 
 
-def parse_elf_header(output: str, path: Path) -> None:
+def parse_elf_header(output: str, path: Path) -> str:
     if not re.search(r"Class:\s+ELF64\b", output):
         raise AuditError(f"{path}: expected ELF64")
     if not re.search(r"Data:\s+2's complement, little endian", output):
         raise AuditError(f"{path}: expected little-endian ELF")
-    if not re.search(r"Machine:\s+AArch64\b", output):
-        raise AuditError(f"{path}: expected AArch64 host ELF")
+    match = re.search(r"Machine:\s+(.+?)\s*$", output, re.MULTILINE)
+    machine = match.group(1).strip() if match else ""
+    if machine not in {MACHINE_AARCH64, MACHINE_X86_64}:
+        raise AuditError(f"{path}: unsupported ELF machine {machine!r}")
+    return machine
 
 
 def parse_dynamic(output: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
@@ -94,15 +100,20 @@ def expand_search_path(entry: str, origin: Path, root: Path) -> Path:
     return normalized
 
 
-def candidate_library_dirs(root: Path, elf_dir: Path, entries: Iterable[str]) -> list[Path]:
+def candidate_library_dirs(
+    root: Path, elf_dir: Path, entries: Iterable[str], machine: str
+) -> list[Path]:
     dirs = [elf_dir]
     dirs.extend(expand_search_path(item, elf_dir, root) for item in entries)
-    dirs.extend(
-        root / suffix for suffix in (
-            "lib", "lib64", "usr/lib", "usr/lib64",
-            "lib/aarch64-linux-gnu", "usr/lib/aarch64-linux-gnu",
-        )
-    )
+    common = ["lib", "lib64", "usr/lib", "usr/lib64"]
+    if machine == MACHINE_AARCH64:
+        common.extend(["lib/aarch64-linux-gnu", "usr/lib/aarch64-linux-gnu"])
+    else:
+        common.extend([
+            "lib/x86_64-linux-android", "usr/lib/x86_64-linux-android",
+            "lib/x86_64", "usr/lib/x86_64",
+        ])
+    dirs.extend(root / suffix for suffix in common)
     unique: list[Path] = []
     seen: set[str] = set()
     for directory in dirs:
@@ -115,7 +126,7 @@ def candidate_library_dirs(root: Path, elf_dir: Path, entries: Iterable[str]) ->
 
 def inspect_elf(path: Path, root: Path, readelf: str) -> ElfInfo:
     header = run_readelf(readelf, "-h", str(path))
-    parse_elf_header(header, path)
+    machine = parse_elf_header(header, path)
 
     program_headers = run_readelf(readelf, "-l", str(path))
     interpreter_match = INTERPRETER_RE.search(program_headers)
@@ -130,7 +141,7 @@ def inspect_elf(path: Path, root: Path, readelf: str) -> ElfInfo:
     for item in search_paths:
         expand_search_path(item, path.parent, root)
     return ElfInfo(path=path, needed=needed, search_paths=search_paths,
-                   interpreter=interpreter)
+                   interpreter=interpreter, machine=machine)
 
 
 def audit_root(root: Path, readelf: str, system_libs: set[str]) -> tuple[int, int]:
@@ -155,14 +166,35 @@ def audit_root(root: Path, readelf: str, system_libs: set[str]) -> tuple[int, in
         raise AuditError(f"No ELF files found under runtime root: {root}")
 
     infos = [inspect_elf(path, root, readelf) for path in sorted(elf_paths)]
+    machine_by_path = {info.path.resolve(): info.machine for info in infos}
     unresolved: list[str] = []
     for info in infos:
-        search_dirs = candidate_library_dirs(root, info.path.parent, info.search_paths)
+        search_dirs = candidate_library_dirs(
+            root, info.path.parent, info.search_paths, info.machine
+        )
         for needed in info.needed:
-            if needed in system_libs:
-                continue
-            if not any((directory / needed).is_file() for directory in search_dirs):
-                unresolved.append(f"{info.path.relative_to(root)} -> {needed}")
+            compatible = False
+            for directory in search_dirs:
+                candidate = directory / needed
+                if not candidate.is_file():
+                    continue
+                resolved = candidate.resolve()
+                dependency_machine = machine_by_path.get(resolved)
+                if dependency_machine is None:
+                    try:
+                        dependency_header = run_readelf(readelf, "-h", str(candidate))
+                        dependency_machine = parse_elf_header(dependency_header, candidate)
+                    except AuditError:
+                        continue
+                if dependency_machine == info.machine:
+                    compatible = True
+                    break
+            # These names are resolved by Android's linker or Box64 wrappers.
+            if not compatible and needed not in system_libs:
+                unresolved.append(
+                    f"{info.path.relative_to(root)} ({info.machine}) -> {needed}"
+                )
+
 
     if unresolved:
         formatted = "\n  ".join(unresolved)
