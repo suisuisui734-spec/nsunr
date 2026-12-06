@@ -23,6 +23,7 @@ ANDROID_SYSTEM_LIBS = frozenset({
     "libnativewindow.so", "libjnigraphics.so", "libsync.so",
 })
 ELF_MAGIC = b"\x7fELF"
+ANDROID_SYSTEM_SEARCH_PATHS = frozenset({"/system/lib64"})
 NEEDED_RE = re.compile(r"Shared library: \[(.*?)\]")
 PATH_RE = re.compile(r"(?:Library rpath|Library runpath): \[(.*?)\]")
 INTERPRETER_RE = re.compile(r"Requesting program interpreter:\s*([^\]\s]+)")
