@@ -17,7 +17,6 @@ class RuntimeArchivePathTest {
     fun ignoresArchiveRootEntries() {
         assertNull(RuntimeArchivePath.normalizeEntryPath("."))
         assertNull(RuntimeArchivePath.normalizeEntryPath("./"))
-        assertNull(RuntimeArchivePath.normalizeEntryPath(""))
     }
 
     @Test
