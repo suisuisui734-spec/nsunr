@@ -8,7 +8,7 @@ import java.io.FileOutputStream
 
 class GameDataImporter(private val context: Context) {
     data class Progress(val filesCopied: Int, val bytesCopied: Long, val message: String)
-    data class Result(val filesCopied: Int, val bytesCopied: Long)
+    data class Result(val filesCopied: Int, val bytesCopied: Long, val executableArchitecture: String)
 
     fun importFromTree(treeUri: Uri, onProgress: (Progress) -> Unit): Result {
         val gameParent = File(context.filesDir, "rootfs/drive_c")
@@ -36,6 +36,11 @@ class GameDataImporter(private val context: Context) {
             check(executableExists) {
                 "NSUNSR.exe tidak ditemukan di folder utama. Pilih folder instalasi game yang benar."
             }
+            val executable = File(staging, "NSUNSR.exe")
+            val pe = PeExecutableInspector.inspect(executable)
+            check(pe.supportedByCurrentPath) {
+                "Arsitektur NSUNSR.exe adalah ${pe.architecture.label}; runtime saat ini hanya menargetkan x86_64."
+            }
 
             if (target.exists()) {
                 check(target.renameTo(backup)) { "Instalasi lama tidak dapat dipindahkan" }
@@ -46,7 +51,7 @@ class GameDataImporter(private val context: Context) {
             }
             backup.deleteRecursively()
             onProgress(Progress(counters.files, counters.bytes, "Impor game selesai"))
-            return Result(counters.files, counters.bytes)
+            return Result(counters.files, counters.bytes, pe.architecture.label)
         } catch (error: Exception) {
             staging.deleteRecursively()
             if (!target.exists() && backup.exists()) backup.renameTo(target)
