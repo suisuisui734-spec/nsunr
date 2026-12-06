@@ -6,6 +6,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
@@ -21,7 +22,17 @@ class RuntimeInstaller(private val context: Context) {
     private val flag = File(context.filesDir, "runtime.version")
     private val version = "nsunr-runtime-3"
 
-    fun installIfNeeded(onProgress: (Progress) -> Unit): Boolean {
+    fun installIfNeeded(onProgress: (Progress) -> Unit): Boolean =
+        synchronized(INSTALL_MONITOR) {
+            val lockFile = File(context.filesDir, INSTALL_LOCK_FILE)
+            RandomAccessFile(lockFile, "rw").use { lockHandle ->
+                lockHandle.channel.lock().use {
+                    installLocked(onProgress)
+                }
+            }
+        }
+
+    private fun installLocked(onProgress: (Progress) -> Unit): Boolean {
         if (isInstalled()) {
             onProgress(Progress(100, "Payload runtime sudah terpasang"))
             return true
@@ -249,6 +260,8 @@ class RuntimeInstaller(private val context: Context) {
     }
 
     private companion object {
+        val INSTALL_MONITOR = Any()
+        const val INSTALL_LOCK_FILE = "runtime.install.lock"
         const val ASSET_NAME = "rootfs_minimal.tar.xz"
         const val CHECKSUM_ASSET = "rootfs_minimal.tar.xz.sha256"
         const val BUFFER_SIZE = 64 * 1024
