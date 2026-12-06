@@ -1,51 +1,73 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
+
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ASSET_DIR="$ROOT_DIR/app/src/main/assets"
-WORK_DIR="$ROOT_DIR/.runtime-work"
-ROOTFS="$WORK_DIR/rootfs"
-mkdir -p "$ASSET_DIR" "$WORK_DIR" "$ROOTFS"
-log() { printf '[runtime] %s\n' "$*"; }
-fail() { printf '[runtime][ERROR] %s\n' "$*" >&2; exit 1; }
-for tool in curl jq tar xz unzip; do command -v "$tool" >/dev/null || fail "$tool tidak tersedia"; done
+INPUT_ROOTFS="${NSUNR_RUNTIME_ROOTFS:-}"
+MAX_ARCHIVE_BYTES=$((4 * 1024 * 1024 * 1024))
+MAX_ROOTFS_BYTES=$((12 * 1024 * 1024 * 1024))
 
-fetch_asset() {
-    local repo="$1" pattern="$2" output="$3" metadata url
-    metadata="$(curl --fail --location --retry 3 --retry-all-errors "https://api.github.com/repos/$repo/releases/latest")"
-    url="$(jq -r --arg p "$pattern" '.assets[] | select(.name | test($p; "i")) | .browser_download_url' <<<"$metadata" | head -n1)"
-    [[ -n "$url" && "$url" != null ]] || fail "Asset ARM64 cocok tidak ditemukan pada $repo (pattern: $pattern)"
-    log "Fetch $repo: $url"
-    curl --fail --location --retry 3 --retry-all-errors -C - "$url" -o "$output"
-    [[ -s "$output" ]] || fail "File unduhan kosong: $output"
-}
-extract() {
-    local archive="$1" target="$2"
-    mkdir -p "$target"
-    case "$archive" in
-        *.zip) unzip -q "$archive" -d "$target" ;;
-        *.tar.xz|*.txz) tar -xJf "$archive" -C "$target" ;;
-        *.tar.gz|*.tgz) tar -xzf "$archive" -C "$target" ;;
-        *) fail "Format arsip tidak didukung: $archive" ;;
-    esac
-}
-fetch_asset "${BOX64_RELEASE_REPO:-ptitSeb/box64}" "${BOX64_ASSET_PATTERN:-.*(android|arm64|aarch64).*\\.(tar\\.xz|tar\\.gz|zip)}" "$WORK_DIR/box64.archive"
-fetch_asset "${WINE_RELEASE_REPO:-Kron4ek/Wine-Builds}" "${WINE_ASSET_PATTERN:-.*(arm64|aarch64).*\\.(tar\\.xz|tar\\.gz|txz)}" "$WORK_DIR/wine.archive"
-fetch_asset "${DXVK_SAREK_RELEASE_REPO:-Kron4ek/DXVK-Sarek}" "${DXVK_ASSET_PATTERN:-.*(arm64|aarch64).*\\.(tar\\.xz|tar\\.gz|zip)}" "$WORK_DIR/dxvk.archive"
-extract "$WORK_DIR/box64.archive" "$ROOTFS"
-extract "$WORK_DIR/wine.archive" "$ROOTFS"
-extract "$WORK_DIR/dxvk.archive" "$WORK_DIR/dxvk"
-BOX64="$(find "$ROOTFS" -type f -name box64 -print -quit)"
-WINE="$(find "$ROOTFS" -type f -name wine64 -print -quit)"
-[[ -n "$BOX64" ]] || fail "Binary box64 tidak ditemukan"
-[[ -n "$WINE" ]] || fail "Binary wine64 tidak ditemukan"
-mkdir -p "$ROOTFS/bin" "$ROOTFS/drive_c/game" "$ROOTFS/tmp"
-install -m 0755 "$BOX64" "$ROOTFS/bin/box64"
-install -m 0755 "$WINE" "$ROOTFS/bin/wine64"
-find "$WORK_DIR/dxvk" -type f \( -iname d3d9.dll -o -iname d3d11.dll -o -iname dxgi.dll \) -print0 |
-while IFS= read -r -d '' dll; do
-    mkdir -p "$ROOTFS/drive_c/windows/system32"
-    install -m 0644 "$dll" "$ROOTFS/drive_c/windows/system32/$(basename "$dll")"
+log() { printf '[runtime] %s\\n' "$*"; }
+fail() { printf '[runtime][ERROR] %s\\n' "$*" >&2; exit 1; }
+
+[[ -n "$INPUT_ROOTFS" && -d "$INPUT_ROOTFS" ]] || fail "Set NSUNR_RUNTIME_ROOTFS ke direktori payload yang sudah diaudit."
+for tool in tar xz sha256sum readelf find du install; do
+    command -v "$tool" >/dev/null 2>&1 || fail "$tool tidak tersedia"
 done
-tar -cJf "$ASSET_DIR/rootfs_minimal.tar.xz" -C "$ROOTFS" .
-xz -t "$ASSET_DIR/rootfs_minimal.tar.xz"
-log "Runtime archive selesai dibuat."
+
+INPUT_ROOTFS="$(cd "$INPUT_ROOTFS" && pwd -P)"
+[[ -f "$INPUT_ROOTFS/bin/box64" && -f "$INPUT_ROOTFS/bin/wine64" ]] ||
+    fail "Payload wajib memiliki bin/box64 dan bin/wine64."
+
+# Installer Android menolak symlink dan hardlink; paket harus mengikuti kontrak yang sama.
+SYMLINK="$(find "$INPUT_ROOTFS" -type l -print -quit)"
+[[ -z "$SYMLINK" ]] || fail "Symlink tidak didukung oleh installer: $SYMLINK"
+HARDLINK="$(find "$INPUT_ROOTFS" -type f -links +1 -print -quit)"
+[[ -z "$HARDLINK" ]] || fail "Hardlink tidak didukung oleh installer: $HARDLINK"
+
+ROOTFS_BYTES="$(du -sb "$INPUT_ROOTFS" | awk '{print $1}')"
+(( ROOTFS_BYTES <= MAX_ROOTFS_BYTES )) || fail "Payload mentah melebihi batas 12 GiB."
+
+validate_android_elf() {
+    local binary="$1" header program_headers interpreter
+    header="$(readelf -h "$binary" 2>/dev/null)" || fail "Bukan ELF valid: $binary"
+    grep -q 'Class:.*ELF64' <<<"$header" || fail "ELF bukan 64-bit: $binary"
+    grep -q 'Machine:.*AArch64' <<<"$header" || fail "ELF bukan AArch64: $binary"
+
+    program_headers="$(readelf -l "$binary" 2>/dev/null)" ||
+        fail "Tidak dapat membaca program headers: $binary"
+    interpreter="$(sed -n 's/.*Requesting program interpreter: \\(.*\\)]/\\1/p' <<<"$program_headers")"
+    if [[ -n "$interpreter" && "$interpreter" != "/system/bin/linker64" ]]; then
+        fail "$binary memakai interpreter '$interpreter', bukan Android Bionic linker."
+    fi
+}
+
+validate_android_elf "$INPUT_ROOTFS/bin/box64"
+validate_android_elf "$INPUT_ROOTFS/bin/wine64"
+
+mkdir -p "$ASSET_DIR"
+TEMP_ARCHIVE="$ASSET_DIR/rootfs_minimal.tar.xz.tmp"
+FINAL_ARCHIVE="$ASSET_DIR/rootfs_minimal.tar.xz"
+TEMP_CHECKSUM="$ASSET_DIR/rootfs_minimal.tar.xz.sha256.tmp"
+FINAL_CHECKSUM="$ASSET_DIR/rootfs_minimal.tar.xz.sha256"
+trap 'rm -f "$TEMP_ARCHIVE" "$TEMP_CHECKSUM"' EXIT
+
+log "Membuat arsip dari payload lokal yang telah diaudit; tidak mengunduh rilis latest."
+tar --format=posix -cJf "$TEMP_ARCHIVE" -C "$INPUT_ROOTFS" .
+xz -t "$TEMP_ARCHIVE"
+ARCHIVE_BYTES="$(stat -c '%s' "$TEMP_ARCHIVE")"
+(( ARCHIVE_BYTES <= MAX_ARCHIVE_BYTES )) || fail "Arsip terkompresi melebihi batas 4 GiB."
+
+(
+    cd "$ASSET_DIR"
+    sha256sum "$(basename "$TEMP_ARCHIVE")" > "$TEMP_CHECKSUM"
+)
+mv -f "$TEMP_ARCHIVE" "$FINAL_ARCHIVE"
+# Sidecar menyimpan checksum arsip dengan nama final agar mudah diverifikasi.
+printf '%s  %s\\n' "$(sha256sum "$FINAL_ARCHIVE" | awk '{print $1}')" "$(basename "$FINAL_ARCHIVE")" > "$TEMP_CHECKSUM"
+mv -f "$TEMP_CHECKSUM" "$FINAL_CHECKSUM"
+trap - EXIT
+
+log "Arsip dibuat: $FINAL_ARCHIVE ($ARCHIVE_BYTES byte)"
+log "Checksum dibuat: $FINAL_CHECKSUM"
+log "Catatan: ELF Bionic belum membuktikan Wine/Box64 dapat menjalankan game; validasi perangkat tetap wajib."
