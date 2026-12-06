@@ -6,7 +6,7 @@ This project uses the x86_64 Wine Unix loader under the AArch64 Box64 host path.
 
 - Box64 host executable: ELF64, little-endian, AArch64, Android/Bionic.
 - Wine Unix loader: ELF64, little-endian, x86_64, Android/Bionic; launched as the guest through Box64.
-- Windows game executable: x86_64 PE; supplied by the user through the game's import flow.
+- Intended Windows guest: x86_64 PE through Box64/Wine. The actual `NSUNSR.exe` has not been inspected, so its PE machine type and bitness remain unverified; do not assume x86_64 until the imported executable is audited.
 - Minimum Android API for the current native runtime candidate: API 28.
 
 The runtime installer validates the Box64 and Wine entry points separately. Header validation is a packaging preflight only; it does not prove that Box64 can load Wine or that Wine can initialize a prefix.
@@ -46,13 +46,14 @@ The upstream build script expects an Android NDK, an x86_64 Termux sysroot, and 
 
 ## Current CI result
 
-Workflow run #93 (`47711784514`) completed successfully on commit `229af62c4e777c4b17d083d052637455b56115b7`.
+Workflow run #96 (`47713413244`) completed successfully on commit `16a595771d9177e8963cde512218dd1c7f3c9649`.
 
 - APK shell job: success; packaging/installer unit tests, APK build, and static APK ABI audit passed.
 - Box64 Android job: success; Android NDK build and static ELF audit passed.
-- APK artifact: `nsunr-debug-apk-shell`, 4,049,254 bytes (artifact ZIP).
-- Box64 artifact: `nsunr-box64-android-candidate`, 15,971,529 bytes (artifact ZIP).
-- Both artifacts expire on 2026-12-20. They are CI candidates, not a complete game runtime.
+- Wine build-script audit unit tests: included in the APK job's Python test suite and passed.
+- Run: https://github.com/suisuisui734-spec/nsunr/actions/runs/47713413244
+
+These results validate compile/package checks only. They do not validate Wine, game execution, graphics, audio, or physical-device behavior. Earlier CI #93 artifacts are historical candidates, not evidence that the current commit contains a complete game runtime.
 
 ## Current status
 
@@ -60,4 +61,5 @@ Workflow run #93 (`47711784514`) completed successfully on commit `229af62c4e777
 - APK shell: built successfully in CI and passed APK structure/ABI audit.
 - Wine: source candidate selected and build-script risks documented; not yet built or integrated.
 - Device execution: not validated.
-- Game launch: intentionally remains unavailable until the runtime and presentation/input/audio paths pass device tests.
+- Game executable format: not yet inspected; x86_64-only compatibility must not be asserted until PE headers are checked.
+- Game launch: intentionally remains unavailable until Wine, runtime dependencies, and presentation/input/audio paths pass device tests.
