@@ -4,10 +4,11 @@ import java.io.File
 import java.io.IOException
 
 /**
- * Performs a bounded ELF header preflight for native runtime entry points.
+ * Performs bounded ELF header preflight for the two runtime entry points.
  *
- * This verifies file format and CPU architecture only. It does not prove that
- * Android's linker can resolve dependencies or that Box64/Wine can execute.
+ * Box64 must be an AArch64 Android executable; Wine's Unix loader must be an
+ * x86_64 Android/Bionic executable for the Box64 guest path. This verifies
+ * headers only, not dependency resolution or successful execution.
  */
 internal object RuntimeElfValidator {
     private const val ELF_HEADER_SIZE = 64
