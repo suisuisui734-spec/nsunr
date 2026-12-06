@@ -81,6 +81,8 @@ def expand_search_path(entry: str, origin: Path, root: Path) -> Path:
     if "$" in expanded:
         raise AuditError(f"Unsupported dynamic path token: {entry}")
     candidate = Path(expanded)
+    if candidate.is_absolute() and str(candidate) in ANDROID_SYSTEM_SEARCH_PATHS:
+        return candidate
     if not candidate.is_absolute():
         candidate = origin / candidate
     normalized = Path(os.path.normpath(str(candidate)))
