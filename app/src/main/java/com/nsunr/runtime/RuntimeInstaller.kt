@@ -144,7 +144,7 @@ class RuntimeInstaller(private val context: Context) {
                     "Jumlah entri arsip melebihi batas"
                 }
 
-                val relativePath = normalizeEntryPath(entry.name) ?: continue
+                val relativePath = RuntimeArchivePath.normalizeEntryPath(entry.name) ?: continue
                 require(seenPaths.add(relativePath)) {
                     "Arsip memiliki path duplikat: $relativePath"
                 }
@@ -203,24 +203,6 @@ class RuntimeInstaller(private val context: Context) {
             }
         }
         progress(extractedEntries)
-    }
-
-    private fun normalizeEntryPath(rawPath: String): String? {
-        require(rawPath.isNotBlank() && '\u0000' !in rawPath && '\\' !in rawPath) {
-            "Nama entri arsip tidak valid"
-        }
-        require(!rawPath.startsWith("/")) { "Path absolut ditolak: $rawPath" }
-
-        var path = rawPath
-        while (path.startsWith("./")) path = path.substring(2)
-        path = path.trimEnd('/')
-        if (path.isEmpty() || path == ".") return null
-
-        val segments = path.split('/')
-        require(segments.none { it.isEmpty() || it == "." || it == ".." }) {
-            "Path traversal ditolak: $rawPath"
-        }
-        return segments.joinToString("/")
     }
 
     private fun validatePayload(directory: File) {
