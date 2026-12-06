@@ -12,7 +12,11 @@ internal object RuntimeInstallRecovery {
 
         val committed = root.isDirectory &&
             versionFile.isFile &&
-            runCatching { versionFile.readText() == expectedVersion }.getOrDefault(false) &&
+            runCatching {
+                val marker = versionFile.readText().split(':', limit = 2)
+                marker.size == 2 && marker[0] == expectedVersion &&
+                    File(root, ".nsunr-install-id").readText() == marker[1]
+            }.getOrDefault(false) &&
             File(root, "bin/box64").let { it.isFile && it.canExecute() } &&
             File(root, "bin/wine64").let { it.isFile && it.canExecute() }
 
