@@ -26,7 +26,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         surface = SurfaceView(this).also { it.holder.addCallback(this) }
         val hud = TouchHudOverlayView(this)
         status = TextView(this).apply {
-            text = "Menyiapkan runtime"
+            text = "Memeriksa payload runtime"
             setTextColor(0xFFFFFFFF.toInt())
             setBackgroundColor(0x99000000.toInt())
             gravity = Gravity.CENTER
@@ -38,27 +38,34 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         val root = FrameLayout(this)
         root.addView(surface, FrameLayout.LayoutParams(-1, -1))
         root.addView(hud, FrameLayout.LayoutParams(-1, -1))
-        val panel = FrameLayout(this)
-        panel.setBackgroundColor(0xCC101010.toInt())
+        val panel = FrameLayout(this).apply { setBackgroundColor(0xCC101010.toInt()) }
         panel.addView(status, FrameLayout.LayoutParams(-1, 92, Gravity.CENTER))
         panel.addView(progress, FrameLayout.LayoutParams(-1, 12, Gravity.BOTTOM))
         root.addView(panel, FrameLayout.LayoutParams(-1, 104, Gravity.TOP))
         setContentView(root)
+
         thread(name = "runtime-installer") {
             try {
-                installer.installIfNeeded { p ->
+                val installed = installer.installIfNeeded { update ->
                     runOnUiThread {
-                        status.text = p.status
-                        if (p.percent >= 0) {
+                        status.text = update.status
+                        if (update.percent >= 0) {
                             progress.isIndeterminate = false
-                            progress.progress = p.percent
+                            progress.progress = update.percent
                         }
                     }
                 }
-                runtimeReady = true
-                runOnUiThread { status.text = "Runtime siap; data game belum dipasang" }
+                runtimeReady = installed
+                runOnUiThread {
+                    status.text = if (installed) {
+                        "Payload tersedia; kompatibilitas binary belum tervalidasi di perangkat"
+                    } else {
+                        "APK shell siap. Runtime ARM64 belum dipaketkan; game belum dapat dijalankan."
+                    }
+                    progress.visibility = if (installed) android.view.View.VISIBLE else android.view.View.GONE
+                }
             } catch (e: Exception) {
-                runOnUiThread { status.text = "Instalasi gagal: ${e.message}" }
+                runOnUiThread { status.text = "Instalasi payload gagal: ${e.message}" }
             }
         }
     }
@@ -76,6 +83,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         NativeBridge.stopRuntime()
         super.onPause()
     }
+
     override fun onDestroy() {
         NativeBridge.stopRuntime()
         super.onDestroy()
