@@ -43,6 +43,17 @@ class RuntimeElfAuditTests(unittest.TestCase):
             with self.assertRaises(auditor.AuditError):
                 auditor.expand_search_path("$ORIGIN/../../outside", origin, root)
 
+    def test_accept_explicit_android_system_library_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            origin = root / "bin"
+            self.assertEqual(
+                auditor.expand_search_path("/system/lib64", origin, root),
+                Path("/system/lib64"),
+            )
+            with self.assertRaises(auditor.AuditError):
+                auditor.expand_search_path("/vendor/lib64", origin, root)
+
     def test_accept_origin_path_inside_root(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp).resolve()
