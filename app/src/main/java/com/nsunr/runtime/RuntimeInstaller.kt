@@ -247,7 +247,7 @@ class RuntimeInstaller(private val context: Context) {
             "Payload tidak lengkap: bin/box64 dan bin/wine64 wajib tersedia"
         }
         RuntimeElfValidator.requireAarch64Executable(box64)
-        RuntimeElfValidator.requireAarch64Executable(wine64)
+        RuntimeElfValidator.requireX86_64Executable(wine64)
         check(box64.setExecutable(true, true)) { "Izin eksekusi box64 gagal" }
         check(wine64.setExecutable(true, true)) { "Izin eksekusi wine64 gagal" }
     }
