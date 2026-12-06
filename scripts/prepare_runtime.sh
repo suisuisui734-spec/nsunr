@@ -7,11 +7,11 @@ INPUT_ROOTFS="${NSUNR_RUNTIME_ROOTFS:-}"
 MAX_ARCHIVE_BYTES=$((4 * 1024 * 1024 * 1024))
 MAX_ROOTFS_BYTES=$((12 * 1024 * 1024 * 1024))
 
-log() { printf '[runtime] %s\\n' "$*"; }
-fail() { printf '[runtime][ERROR] %s\\n' "$*" >&2; exit 1; }
+log() { printf '[runtime] %s\n' "$*"; }
+fail() { printf '[runtime][ERROR] %s\n' "$*" >&2; exit 1; }
 
 [[ -n "$INPUT_ROOTFS" && -d "$INPUT_ROOTFS" ]] || fail "Set NSUNR_RUNTIME_ROOTFS ke direktori payload yang sudah diaudit."
-for tool in tar xz sha256sum readelf find du install; do
+for tool in tar xz sha256sum readelf find du install awk grep sed stat; do
     command -v "$tool" >/dev/null 2>&1 || fail "$tool tidak tersedia"
 done
 
@@ -64,7 +64,7 @@ ARCHIVE_BYTES="$(stat -c '%s' "$TEMP_ARCHIVE")"
 )
 mv -f "$TEMP_ARCHIVE" "$FINAL_ARCHIVE"
 # Sidecar menyimpan checksum arsip dengan nama final agar mudah diverifikasi.
-printf '%s  %s\\n' "$(sha256sum "$FINAL_ARCHIVE" | awk '{print $1}')" "$(basename "$FINAL_ARCHIVE")" > "$TEMP_CHECKSUM"
+printf '%s  %s\n' "$(sha256sum "$FINAL_ARCHIVE" | awk '{print $1}')" "$(basename "$FINAL_ARCHIVE")" > "$TEMP_CHECKSUM"
 mv -f "$TEMP_CHECKSUM" "$FINAL_CHECKSUM"
 trap - EXIT
 
