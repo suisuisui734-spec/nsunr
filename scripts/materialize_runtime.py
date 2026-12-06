@@ -83,13 +83,12 @@ def _copy_directory(
     destination_dir.mkdir(parents=True, exist_ok=True)
 
     try:
-        entries = sorted(os.scandir(source_dir), key=lambda item: item.name)
+        with os.scandir(source_dir) as scan:
+            entries = sorted(scan, key=lambda item: item.name)
     except OSError as exc:
         raise MaterializeError(f"cannot list directory {source_dir}: {exc}") from exc
 
-    with_entries = entries
-    try:
-        for entry in with_entries:
+    for entry in entries:
             if entry.name in {".", ".."} or os.sep in entry.name or (os.altsep and os.altsep in entry.name):
                 raise MaterializeError(f"invalid filesystem entry name: {entry.name!r}")
             limits.add_entry()
@@ -114,9 +113,6 @@ def _copy_directory(
                     raise MaterializeError(f"unsupported special filesystem entry: {source}")
             except OSError as exc:
                 raise MaterializeError(f"cannot materialize {source}: {exc}") from exc
-    finally:
-        for entry in with_entries:
-            entry.close()
 
 
 def materialize(source: Path, destination: Path, max_entries: int, max_bytes: int) -> Limits:
