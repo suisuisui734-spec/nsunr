@@ -4,6 +4,8 @@
 #include <csignal>
 #include <cstring>
 #include <sched.h>
+#include <cstdlib>
+#include <string>
 #include <sys/resource.h>
 #include <sys/types.h>
 #include <sys/wait.h>
