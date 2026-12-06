@@ -10,6 +10,7 @@ import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import java.util.UUID
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.apache.commons.compress.compressors.xz.XZCompressorInputStream
 
@@ -62,9 +63,11 @@ class RuntimeInstaller(private val context: Context) {
                 onProgress(Progress(-1, "Mengekstrak: $count entri"))
             }
             validatePayload(staging)
+            val installId = UUID.randomUUID().toString()
+            writeInstallId(staging, installId)
             installTransactionally()
             newRootInstalled = true
-            writeVersionAtomically(version)
+            writeVersionAtomically("$version:$installId")
             installationCommitted = true
             backup.deleteRecursively()
 
@@ -97,7 +100,11 @@ class RuntimeInstaller(private val context: Context) {
 
     private fun isInstalled(): Boolean =
         flag.isFile &&
-            runCatching { flag.readText() == version }.getOrDefault(false) &&
+            runCatching {
+                val marker = flag.readText().split(':', limit = 2)
+                marker.size == 2 && marker[0] == version &&
+                    File(root, INSTALL_ID_FILE).readText() == marker[1]
+            }.getOrDefault(false) &&
             File(root, "bin/box64").isFile &&
             File(root, "bin/box64").canExecute() &&
             File(root, "bin/wine64").isFile &&
@@ -252,6 +259,14 @@ class RuntimeInstaller(private val context: Context) {
         }
     }
 
+    private fun writeInstallId(directory: File, installId: String) {
+        val marker = File(directory, INSTALL_ID_FILE)
+        FileOutputStream(marker).use { output ->
+            output.write(installId.toByteArray(Charsets.UTF_8))
+            output.fd.sync()
+        }
+    }
+
     private fun writeVersionAtomically(content: String) {
         val temporary = File(context.filesDir, "runtime.version.tmp")
         FileOutputStream(temporary).use { output ->
@@ -269,6 +284,7 @@ class RuntimeInstaller(private val context: Context) {
     private companion object {
         val INSTALL_MONITOR = Any()
         const val INSTALL_LOCK_FILE = "runtime.install.lock"
+        const val INSTALL_ID_FILE = ".nsunr-install-id"
         const val ASSET_NAME = "rootfs_minimal.tar.xz"
         const val CHECKSUM_ASSET = "rootfs_minimal.tar.xz.sha256"
         const val BUFFER_SIZE = 64 * 1024
