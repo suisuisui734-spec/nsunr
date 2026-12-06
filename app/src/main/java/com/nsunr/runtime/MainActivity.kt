@@ -1,12 +1,17 @@
 package com.nsunr.runtime
 
 import android.app.Activity
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import android.view.View
+import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import java.io.File
@@ -15,39 +20,67 @@ import kotlin.concurrent.thread
 class MainActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var status: TextView
     private lateinit var progress: ProgressBar
+    private lateinit var importButton: Button
+    private lateinit var launchButton: Button
     private lateinit var surface: SurfaceView
     private lateinit var installer: RuntimeInstaller
-    @Volatile private var runtimeReady = false
+    private lateinit var gameImporter: GameDataImporter
+
+    @Volatile private var runtimePayloadInstalled = false
+    @Volatile private var gameImported = false
+    @Volatile private var importInProgress = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.decorView.systemUiVisibility = 5894 or 1024 or 512 or 4096
+
         installer = RuntimeInstaller(this)
+        gameImporter = GameDataImporter(this)
         surface = SurfaceView(this).also { it.holder.addCallback(this) }
-        val hud = TouchHudOverlayView(this)
+
         status = TextView(this).apply {
             text = "Memeriksa payload runtime"
             setTextColor(0xFFFFFFFF.toInt())
-            setBackgroundColor(0x99000000.toInt())
             gravity = Gravity.CENTER
+            setPadding(12, 8, 12, 8)
         }
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
             isIndeterminate = true
         }
+        importButton = Button(this).apply {
+            text = "Impor folder game"
+            setOnClickListener { chooseGameFolder() }
+        }
+        launchButton = Button(this).apply {
+            text = "Jalankan game (belum siap)"
+            isEnabled = false
+        }
+
+        val buttonRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(importButton, LinearLayout.LayoutParams(0, 52, 1f))
+            addView(launchButton, LinearLayout.LayoutParams(0, 52, 1f))
+        }
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(0xDD101010.toInt())
+            addView(status, LinearLayout.LayoutParams(-1, 76))
+            addView(progress, LinearLayout.LayoutParams(-1, 8))
+            addView(buttonRow, LinearLayout.LayoutParams(-1, 56))
+        }
+
         val root = FrameLayout(this)
         root.addView(surface, FrameLayout.LayoutParams(-1, -1))
-        root.addView(hud, FrameLayout.LayoutParams(-1, -1))
-        val panel = FrameLayout(this).apply { setBackgroundColor(0xCC101010.toInt()) }
-        panel.addView(status, FrameLayout.LayoutParams(-1, 92, Gravity.CENTER))
-        panel.addView(progress, FrameLayout.LayoutParams(-1, 12, Gravity.BOTTOM))
-        root.addView(panel, FrameLayout.LayoutParams(-1, 104, Gravity.TOP))
+        root.addView(TouchHudOverlayView(this), FrameLayout.LayoutParams(-1, -1))
+        root.addView(panel, FrameLayout.LayoutParams(-1, 140, Gravity.TOP))
         setContentView(root)
 
         thread(name = "runtime-installer") {
             try {
                 val installed = installer.installIfNeeded { update ->
                     runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
                         status.text = update.status
                         if (update.percent >= 0) {
                             progress.isIndeterminate = false
@@ -55,28 +88,111 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                         }
                     }
                 }
-                runtimeReady = installed
+                runtimePayloadInstalled = installed
                 runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
                     status.text = if (installed) {
-                        "Payload tersedia; kompatibilitas binary belum tervalidasi di perangkat"
+                        "Payload ada; kompatibilitas Bionic/glibc dan backend belum tervalidasi"
                     } else {
-                        "APK shell siap. Runtime ARM64 belum dipaketkan; game belum dapat dijalankan."
+                        "APK shell siap. Payload runtime ARM64 belum tersedia."
                     }
-                    progress.visibility = if (installed) android.view.View.VISIBLE else android.view.View.GONE
+                    progress.visibility = if (installed) View.VISIBLE else View.GONE
+                    updateLaunchState()
                 }
-            } catch (e: Exception) {
-                runOnUiThread { status.text = "Instalasi payload gagal: ${e.message}" }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) {
+                        status.text = "Instalasi payload gagal: ${error.message}"
+                        progress.visibility = View.GONE
+                    }
+                }
             }
         }
     }
 
+    private fun chooseGameFolder() {
+        if (importInProgress) return
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+            addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
+            )
+        }
+        startActivityForResult(intent, REQUEST_GAME_FOLDER)
+    }
+
+    @Deprecated("Uses the platform document-tree picker for broad API 26 compatibility")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_GAME_FOLDER || resultCode != RESULT_OK) return
+        val uri: Uri = data?.data ?: return
+
+        try {
+            contentResolver.takePersistableUriPermission(
+                uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        } catch (error: SecurityException) {
+            status.text = "Izin folder tidak dapat disimpan: ${error.message}"
+            return
+        }
+
+        importInProgress = true
+        importButton.isEnabled = false
+        progress.visibility = View.VISIBLE
+        progress.isIndeterminate = true
+        status.text = "Menyalin folder game ke penyimpanan aplikasi..."
+
+        thread(name = "game-folder-import") {
+            try {
+                val result = gameImporter.importFromTree(uri) { update ->
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        status.text = "${update.message} • ${update.filesCopied} file • ${update.bytesCopied} byte"
+                    }
+                }
+                gameImported = true
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    importInProgress = false
+                    importButton.isEnabled = true
+                    status.text = "Game terimpor (${result.filesCopied} file). Runtime/display belum siap."
+                    progress.visibility = if (runtimePayloadInstalled) View.VISIBLE else View.GONE
+                    updateLaunchState()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    importInProgress = false
+                    importButton.isEnabled = true
+                    status.text = "Impor game gagal: ${error.message}"
+                    progress.visibility = View.GONE
+                }
+            }
+        }
+    }
+
+    private fun updateLaunchState() {
+        // Launch remains disabled until the Android graphics/audio bridge and a
+        // Bionic-compatible runtime payload have been validated on real hardware.
+        launchButton.isEnabled = false
+        launchButton.text = when {
+            !gameImported -> "Pilih folder game dahulu"
+            !runtimePayloadInstalled -> "Runtime belum tersedia"
+            else -> "Backend grafis/audio belum siap"
+        }
+    }
+
     override fun surfaceCreated(holder: SurfaceHolder) = updateBridge(holder.surface)
-    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = updateBridge(holder.surface)
+    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) =
+        updateBridge(holder.surface)
     override fun surfaceDestroyed(holder: SurfaceHolder) = Unit
 
     private fun updateBridge(surface: Surface) {
         val result = DisplayAudioBridge(File(filesDir, "rootfs")).inspect(surface)
-        if (runtimeReady) status.text = result.detail
+        if (runtimePayloadInstalled && !isFinishing && !isDestroyed) {
+            status.text = result.detail
+        }
     }
 
     override fun onPause() {
@@ -93,5 +209,9 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         init { System.loadLibrary("nsunr_native") }
         external fun startRuntime(rootPath: String, gamePath: String): Int
         external fun stopRuntime()
+    }
+
+    private companion object {
+        const val REQUEST_GAME_FOLDER = 4102
     }
 }
