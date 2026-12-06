@@ -90,10 +90,24 @@ jobs:
           curl --fail --location --retry 3 https://services.gradle.org/distributions/gradle-8.9-bin.zip -o "$RUNNER_TEMP/gradle.zip"
           unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/gradle-8.9/bin" >> "$GITHUB_PATH"
+      - name: Checkout pinned Android/Bionic Wine source for admission audit
+        uses: actions/checkout@v4
+        with:
+          repository: GameNative/wine
+          ref: f3761dbd0f86f0c79be444d379255a42b2ae4f52
+          path: upstream/wine
+      - name: Audit pinned Wine build script (known blockers must be detected)
+        run: |
+          set -euo pipefail
+          set +e
+          python3 scripts/audit_wine_build_script.py upstream/wine/build-scripts/build-step-x86_64.sh
+          audit_status=$?
+          set -e
+          test "$audit_status" -eq 2
       - name: Validate runtime packager and APK audit scripts
         run: |
           bash -n scripts/prepare_runtime.sh
-          python3 -m py_compile scripts/audit_runtime_elf.py scripts/materialize_runtime.py scripts/create_runtime_manifest.py scripts/verify_apk.py
+          python3 -m py_compile scripts/audit_runtime_elf.py scripts/audit_wine_build_script.py scripts/materialize_runtime.py scripts/create_runtime_manifest.py scripts/verify_apk.py
       - name: Run runtime packaging unit tests
         run: python3 -m unittest discover -s scripts/tests -v
       - name: Run runtime installer unit tests
