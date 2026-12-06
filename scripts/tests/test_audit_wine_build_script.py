@@ -13,7 +13,8 @@ class WineBuildScriptAuditTests(unittest.TestCase):
     def test_detects_current_known_blockers(self) -> None:
         source = """
 export WIN_ARCH="x86_64,i386"
-export LDFLAGS="-L$deps/lib -Wl,-rpath=$RUNTIME_PATH/lib"
+export RUNTIME_PATH="/data/data/com.termux/files/usr"
+export LDFLAGS="-L$deps/lib -Wl,-rpath,$RUNTIME_PATH/lib"
 git apply ./android/patches/example.patch
 cp -r $install_dir/lib/wine $OUTPUT_DIR/lib
 """
@@ -23,6 +24,11 @@ cp -r $install_dir/lib/wine $OUTPUT_DIR/lib
         self.assertIn("NO_FAIL_FAST", codes)
         self.assertIn("UNCHECKED_PATCH_APPLICATION", codes)
         self.assertIn("UNVERIFIED_COPY_LAYOUT", codes)
+
+    def test_detects_absolute_rpath_equals_form(self) -> None:
+        source = 'LDFLAGS="-Wl,-rpath=/opt/termux/lib"'
+        codes = {finding.code for finding in audit.audit_text(source)}
+        self.assertIn("ABSOLUTE_RPATH", codes)
 
     def test_accepts_simple_hardened_x86_64_script(self) -> None:
         source = """
