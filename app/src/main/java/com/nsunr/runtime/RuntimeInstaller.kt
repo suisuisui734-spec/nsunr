@@ -37,7 +37,7 @@ class RuntimeInstaller(private val context: Context) {
         }
 
         val archive = File(context.cacheDir, ASSET_NAME)
-        var installationStarted = false
+        var newRootInstalled = false
         var installationCommitted = false
         val previousVersion = runCatching { if (flag.isFile) flag.readText() else null }.getOrNull()
         try {
@@ -50,8 +50,8 @@ class RuntimeInstaller(private val context: Context) {
                 onProgress(Progress(-1, "Mengekstrak: $count entri"))
             }
             validatePayload(staging)
-            installationStarted = true
             installTransactionally()
+            newRootInstalled = true
             writeVersionAtomically(version)
             installationCommitted = true
             backup.deleteRecursively()
@@ -60,7 +60,7 @@ class RuntimeInstaller(private val context: Context) {
             return true
         } catch (error: Exception) {
             staging.deleteRecursively()
-            if (installationStarted && !installationCommitted) {
+            if (newRootInstalled && !installationCommitted) {
                 root.deleteRecursively()
                 if (backup.exists()) {
                     check(backup.renameTo(root)) {
@@ -235,10 +235,21 @@ class RuntimeInstaller(private val context: Context) {
 
     private fun installTransactionally() {
         backup.deleteRecursively()
-        if (root.exists()) {
+        val hadPreviousRoot = root.exists()
+        if (hadPreviousRoot) {
             check(root.renameTo(backup)) { "Runtime lama tidak dapat diamankan" }
         }
-        check(staging.renameTo(root)) { "Direktori runtime baru tidak dapat dipasang" }
+
+        try {
+            check(staging.renameTo(root)) { "Direktori runtime baru tidak dapat dipasang" }
+        } catch (error: Exception) {
+            if (hadPreviousRoot && backup.exists()) {
+                check(backup.renameTo(root)) {
+                    "Pemasangan gagal dan runtime lama tidak dapat dipulihkan"
+                }
+            }
+            throw error
+        }
     }
 
     private fun writeVersionAtomically(content: String) {
