@@ -7,6 +7,7 @@
 #include <mutex>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <sys/types.h>
@@ -126,7 +127,18 @@ Java_com_nsunr_runtime_MainActivity_00024NativeBridge_startRuntime(
     }
 
     std::lock_guard<std::mutex> lock(g_processMutex);
-    if (g_child > 0) return -EBUSY;
+    if (g_child > 0) {
+        int previousStatus = 0;
+        const pid_t previous = waitpid(g_child, &previousStatus, WNOHANG);
+        if (previous == 0) return -EBUSY;
+        if (previous == g_child || (previous < 0 && errno == ECHILD)) {
+            g_child = -1;
+        } else if (previous < 0) {
+            const int error = errno;
+            logErrno("waitpid", error);
+            return -error;
+        }
+    }
 
     const pid_t child = fork();
     if (child < 0) {
