@@ -19,6 +19,9 @@ class GameDataImporter(private val context: Context) {
         val staging = File(gameParent, "game.importing")
         val target = File(gameParent, "game")
         val backup = File(gameParent, "game.previous")
+        if (!target.exists() && backup.exists()) {
+            check(backup.renameTo(target)) { "Instalasi sebelumnya gagal dipulihkan" }
+        }
         staging.deleteRecursively()
         backup.deleteRecursively()
         check(staging.mkdirs()) { "Direktori sementara tidak dapat dibuat" }
@@ -78,7 +81,8 @@ class GameDataImporter(private val context: Context) {
             val mimeIndex = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
 
             while (cursor.moveToNext()) {
-                check(counters.files < MAX_FILES) { "Jumlah file melebihi batas impor" }
+                check(counters.entries < MAX_ENTRIES) { "Jumlah entri melebihi batas impor" }
+                counters.entries++
                 val childId = cursor.getString(idIndex) ?: error("ID dokumen kosong")
                 val name = cursor.getString(nameIndex)?.trim().orEmpty()
                 val mimeType = cursor.getString(mimeIndex).orEmpty()
@@ -136,6 +140,7 @@ class GameDataImporter(private val context: Context) {
 
     private class Counters {
         val visited = HashSet<String>()
+        var entries = 0
         var files = 0
         var bytes = 0L
         var lastReportedBytes = 0L
@@ -145,6 +150,6 @@ class GameDataImporter(private val context: Context) {
         const val BUFFER_SIZE = 64 * 1024
         const val REPORT_INTERVAL = 4L * 1024L * 1024L
         const val MAX_DEPTH = 32
-        const val MAX_FILES = 50_000
+        const val MAX_ENTRIES = 100_000
     }
 }
