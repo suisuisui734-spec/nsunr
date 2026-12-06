@@ -30,13 +30,9 @@ class GameDataImporter(private val context: Context) {
         try {
             val rootDocumentId = DocumentsContract.getTreeDocumentId(treeUri)
             copyDirectory(treeUri, rootDocumentId, staging, staging, counters, 0, onProgress)
-            val executableExists = staging.listFiles().orEmpty().any {
+            val executable = staging.listFiles().orEmpty().firstOrNull {
                 it.isFile && it.name.equals("NSUNSR.exe", ignoreCase = true)
-            }
-            check(executableExists) {
-                "NSUNSR.exe tidak ditemukan di folder utama. Pilih folder instalasi game yang benar."
-            }
-            val executable = File(staging, "NSUNSR.exe")
+            } ?: error("NSUNSR.exe tidak ditemukan di folder utama. Pilih folder instalasi game yang benar.")
             val pe = PeExecutableInspector.inspect(executable)
             check(pe.supportedByCurrentPath) {
                 "Arsitektur NSUNSR.exe adalah ${pe.architecture.label}; runtime saat ini hanya menargetkan x86_64."
