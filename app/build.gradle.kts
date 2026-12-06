@@ -20,7 +20,10 @@ android {
             }
         }
     }
-    buildTypes { debug { } release { isMinifyEnabled = false } }
+    buildTypes {
+        getByName("debug")
+        getByName("release") { isMinifyEnabled = false }
+    }
     externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" } }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
