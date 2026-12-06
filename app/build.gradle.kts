@@ -35,5 +35,6 @@ dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("org.apache.commons:commons-compress:1.27.1")
     implementation("org.tukaani:xz:1.10")
+    implementation("com.github.luben:zstd-jni:1.5.6-9")
     testImplementation("junit:junit:4.13.2")
 }
