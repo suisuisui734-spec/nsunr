@@ -23,14 +23,19 @@ class RuntimeElfValidatorTest {
     fun rejectsNonElfAndTruncatedFiles() {
         val notElf = Files.createTempFile("runtime-not-elf", ".bin").toFile()
         val truncated = Files.createTempFile("runtime-truncated", ".bin").toFile()
+        val shortHeader = fixture(type = 2, machine = 183).apply {
+            writeBytes(readBytes().copyOf(20))
+        }
         try {
             notElf.writeBytes(ByteArray(32))
             truncated.writeBytes(byteArrayOf(0x7f, 0x45, 0x4c, 0x46))
             assertRejected(notElf)
             assertRejected(truncated)
+            assertRejected(shortHeader)
         } finally {
             notElf.delete()
             truncated.delete()
+            shortHeader.delete()
         }
     }
 
@@ -47,6 +52,19 @@ class RuntimeElfValidatorTest {
             wrongClass.delete()
             wrongEndian.delete()
             wrongMachine.delete()
+        }
+    }
+
+    @Test
+    fun rejectsInvalidHeaderVersionAndDeclaredHeaderSize() {
+        val wrongVersion = fixture(type = 2, machine = 183, elfVersion = 2)
+        val wrongHeaderSize = fixture(type = 2, machine = 183, headerSize = 52)
+        try {
+            assertRejected(wrongVersion)
+            assertRejected(wrongHeaderSize)
+        } finally {
+            wrongVersion.delete()
+            wrongHeaderSize.delete()
         }
     }
 
@@ -73,7 +91,9 @@ class RuntimeElfValidatorTest {
         type: Int,
         machine: Int,
         elfClass: Int = 2,
-        dataEncoding: Int = 1
+        dataEncoding: Int = 1,
+        elfVersion: Int = 1,
+        headerSize: Int = 64
     ): File {
         val bytes = ByteArray(64)
         bytes[0] = 0x7f
@@ -83,6 +103,12 @@ class RuntimeElfValidatorTest {
         bytes[4] = elfClass.toByte()
         bytes[5] = dataEncoding.toByte()
         bytes[6] = 1
+        bytes[20] = (elfVersion and 0xff).toByte()
+        bytes[21] = ((elfVersion ushr 8) and 0xff).toByte()
+        bytes[22] = ((elfVersion ushr 16) and 0xff).toByte()
+        bytes[23] = ((elfVersion ushr 24) and 0xff).toByte()
+        bytes[52] = (headerSize and 0xff).toByte()
+        bytes[53] = ((headerSize ushr 8) and 0xff).toByte()
         bytes[16] = (type and 0xff).toByte()
         bytes[17] = ((type ushr 8) and 0xff).toByte()
         bytes[18] = (machine and 0xff).toByte()
