@@ -4,7 +4,7 @@
 
 | Component | Current behavior | Validation status |
 |---|---|---|
-| Android app | ARM64-only Activity, fullscreen surface, status UI | CI build being validated |
+| Android app | ARM64-only Activity, fullscreen surface, status UI | CI build passed for the current shell revision |
 | Runtime installer | Verifies a SHA-256 sidecar, extracts a bounded TAR.XZ into staging, rejects unsafe paths and special entries, then installs with rollback | Code present; no production payload |
 | Game importer | Uses Android SAF, copies into staging, checks for NSUNSR.exe, then swaps directories | Code present; device test pending |
 | Native process bridge | Prepares argv/env before fork; child performs setsid, chdir, execve; stop reaps process group | Code present; runtime launch not enabled |
@@ -13,7 +13,7 @@
 
 ## Runtime payload packaging contract
 
-The packaging script no longer downloads arbitrary `latest` release assets or combines unrelated Box64/Wine/DXVK archives. It accepts only a locally prepared payload through `NSUNR_RUNTIME_ROOTFS`. The payload must contain `bin/box64` and `bin/wine64`; both launchers must be 64-bit AArch64 ELF files and, when dynamically linked, request Android's `/system/bin/linker64` interpreter. Symlinks and hardlinks are rejected because the Android installer deliberately rejects those TAR entry types.
+The packaging script no longer downloads arbitrary `latest` release assets or combines unrelated Box64/Wine/DXVK archives. It accepts only a locally prepared payload through `NSUNR_RUNTIME_ROOTFS`. The payload must contain `bin/box64` and `bin/wine64`; both launchers must be 64-bit AArch64 ELF files and, when dynamically linked, request Android's `/system/bin/linker64` interpreter. Symlinks and hardlinks are rejected because the Android installer deliberately rejects those TAR entry types. Before creating the archive, `scripts/audit_runtime_elf.py` scans every ELF file, checks AArch64/ELF64/little-endian headers and the Android linker interpreter, validates RPATH/RUNPATH stays inside the payload, and checks each `DT_NEEDED` entry against payload library directories or a conservative Android system-library allowlist.
 
 Run the packager only after the payload has been independently built and audited:
 
@@ -23,7 +23,7 @@ NSUNR_RUNTIME_ROOTFS=/absolute/path/to/audited-rootfs ./scripts/prepare_runtime.
 
 It creates `app/src/main/assets/rootfs_minimal.tar.xz` and its `rootfs_minimal.tar.xz.sha256` sidecar. The installer verifies the digest before extraction. Archive and expanded-size limits match the Android installer.
 
-This is a supply-chain and ABI admission gate, not proof of Wine functionality. Passing the ELF check does not validate Android linker namespaces, required shared libraries, Box64 guest execution, Wine prefix setup, Vulkan, audio, or the game. Do not add an unverified payload to the repository or enable game launch based on this check alone.
+This is a supply-chain and ABI admission gate, not proof of Wine functionality. The dependency scan is a conservative static preflight: it does not model Android linker namespaces, device/API-specific library availability, transitive dependencies of platform libraries, dynamic loading via `dlopen`, or runtime search behavior perfectly. Passing the scan does not validate Box64 guest execution, Wine prefix setup, Vulkan, audio, input, or the game. Do not enable game launch based on this check alone.
 
 ## Why zero PRoot is a separate runtime problem
 
@@ -52,7 +52,7 @@ Implementation boundary for this repository:
 - Keep the x86_64 Windows guest path through Box64; do not silently switch to ARM64EC/FEX.
 - Treat Bionic Wine as a separately built and pinned component, not as a drop-in replacement for WineHQ Linux archives.
 - Do not import binaries from community forks without a source/revision/license and reproducible build record.
-- The current archive admission script checks only a narrow launcher subset. It is not yet a recursive ELF dependency auditor and must not be described as one.
+- The packager now runs a recursive ELF preflight across payload ELF files. Its Android system-library allowlist is an explicit assumption, and device linker namespace/runtime tests remain mandatory.
 - Until a reproducible Bionic runtime and device smoke tests exist, the application remains a shell/importer and game launch remains disabled.
 
 ## Bionic runtime decision (December 2026)
@@ -61,7 +61,7 @@ The no-PRoot target must use a deliberately Android/Bionic-compatible userspace.
 
 The selected guest path remains x86_64 Windows through Box64. Do not switch the project to ARM64EC as a shortcut; that is a different guest-translation path and does not satisfy the current x86_64 Box64 design. Any candidate Bionic Wine build is treated as an external, versioned runtime component: record its upstream source, exact revision, build flags, license notices, and SHA-256 before admission. Do not consume floating `latest` assets.
 
-The current packager's ELF interpreter check is only an initial filter. Before a runtime can be marked supported, add a dependency audit for every ELF in the payload and perform on-device smoke tests for Box64 startup, Wine prefix creation, x86_64 guest execution, Vulkan surface presentation, audio, and input. A successful APK CI build does not satisfy these runtime gates.
+The packager now performs a conservative dependency audit for every ELF in the payload. Before a runtime can be marked supported, validate the actual system-library allowlist against the target Android API and perform on-device smoke tests for Box64 startup, Wine prefix creation, x86_64 guest execution, Vulkan surface presentation, audio, and input. A successful APK CI build does not satisfy these runtime gates.
 
 ## Launcher process model
 
