@@ -18,12 +18,16 @@ The installer currently verifies that `bin/box64` and `bin/wine64`:
 
 The packaging-side ELF auditor additionally checks dynamic interpreter paths,
 `DT_NEEDED`, and RPATH/RUNPATH resolution against a conservative allowlist.
-These checks reduce packaging mistakes, but they do not model every Android
-linker namespace rule, API-level availability, runtime `dlopen()`, or behavior
-of Box64/Wine.
+The packager now creates a deterministic SHA-256 manifest for every regular
+payload file, recording its relative path and size. These checks reduce
+packaging mistakes, but they do not model every Android linker namespace rule,
+API-level availability, runtime `dlopen()`, or behavior of Box64/Wine.
 
 No runtime payload is currently admitted as device-validated evidence by this
-document.
+document. The manifest establishes payload file identity, not source provenance:
+release engineering must still record exact upstream revisions, build flags,
+NDK version, Android API target, and build environment before a payload can be
+called reproducible.
 
 ## Required validation gates
 
@@ -32,8 +36,16 @@ document.
 - Record exact Box64, Wine, wineserver, and supporting-library source revisions.
 - Record build flags, NDK version, Android API target, and ABI.
 - Generate a manifest containing each file's relative path, size, and SHA-256.
+  The packager implements this as `scripts/create_runtime_manifest.py` and
+  emits `rootfs_minimal.manifest.json` beside the runtime archive.
 - Reject untracked binaries and payloads whose provenance cannot be reproduced.
 - Keep game data out of the runtime payload; users import their own game files.
+
+The manifest generator rejects symlinks and special files, applies entry and
+expanded-byte limits, hashes files in bounded chunks, checks file metadata
+before and after hashing, and writes the JSON sidecar through a temporary file
+and atomic replacement. The input runtime tree must remain immutable during
+packaging; this is not a filesystem snapshot mechanism.
 
 ### Gate 2 — Static ELF and dependency audit
 
