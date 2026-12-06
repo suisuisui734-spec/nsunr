@@ -168,7 +168,7 @@ class RuntimeInstaller(private val context: Context) {
     }
 
     private fun normalizeEntryPath(rawPath: String): String? {
-        require(rawPath.isNotBlank() && '\\u0000' !in rawPath && '\\\\' !in rawPath) {
+        require(rawPath.isNotBlank() && '\u0000' !in rawPath && '\\' !in rawPath) {
             "Nama entri arsip tidak valid"
         }
         require(!rawPath.startsWith("/")) { "Path absolut ditolak: $rawPath" }
