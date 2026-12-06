@@ -87,9 +87,10 @@ class RuntimeInstaller(private val context: Context) {
                 when {
                     entry.isDirectory -> check(output.mkdirs() || output.isDirectory)
                     entry.isFile -> {
-                        check(output.parentFile?.mkdirs() != false)
+                        val parent = output.parentFile
+                        check(parent != null && (parent.mkdirs() || parent.isDirectory))
                         FileOutputStream(output).use { tar.copyTo(it) }
-                        if (entry.mode and 73 != 0) output.setExecutable(true, true)
+                        if ((entry.mode and 73) != 0) output.setExecutable(true, true)
                     }
                 }
                 extracted++
