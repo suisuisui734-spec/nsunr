@@ -70,9 +70,15 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             addView(buttonRow, LinearLayout.LayoutParams(-1, 56))
         }
 
+        gameImported = File(filesDir, "rootfs/drive_c/game").listFiles().orEmpty().any {
+            it.isFile && it.name.equals("NSUNSR.exe", ignoreCase = true)
+        }
+
         val root = FrameLayout(this)
         root.addView(surface, FrameLayout.LayoutParams(-1, -1))
-        root.addView(TouchHudOverlayView(this), FrameLayout.LayoutParams(-1, -1))
+        // Touch controls remain hidden until an actual host-input bridge is wired.
+        root.addView(TouchHudOverlayView(this).apply { visibility = View.GONE },
+            FrameLayout.LayoutParams(-1, -1))
         root.addView(panel, FrameLayout.LayoutParams(-1, 140, Gravity.TOP))
         setContentView(root)
 
