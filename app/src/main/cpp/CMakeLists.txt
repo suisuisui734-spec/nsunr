@@ -1,7 +1,0 @@
-cmake_minimum_required(VERSION 3.22.1)
-project(nsunr_native LANGUAGES CXX)
-add_library(nsunr_native SHARED native_bridge.cpp)
-target_compile_features(nsunr_native PRIVATE cxx_std_20)
-target_compile_options(nsunr_native PRIVATE -Wall -Wextra -Werror=return-type -fvisibility=hidden)
-find_library(android_log log)
-target_link_libraries(nsunr_native PRIVATE ${android_log})
