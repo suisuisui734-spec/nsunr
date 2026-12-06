@@ -33,7 +33,9 @@ jobs:
       - name: Validate runtime packager and APK audit scripts
         run: |
           bash -n scripts/prepare_runtime.sh
-          python3 -m py_compile scripts/verify_apk.py
+          python3 -m py_compile scripts/audit_runtime_elf.py scripts/verify_apk.py
+      - name: Run runtime ELF auditor unit tests
+        run: python3 -m unittest discover -s scripts/tests -v
       - name: Run runtime installer unit tests
         run: gradle --no-daemon --stacktrace testDebugUnitTest
       - name: Build Android APK shell
