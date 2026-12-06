@@ -9,6 +9,7 @@ import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
+import android.util.Log
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -16,6 +17,7 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import java.io.File
 import kotlin.concurrent.thread
+import java.util.concurrent.Executors
 
 class MainActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var status: TextView
@@ -29,6 +31,9 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     @Volatile private var runtimePayloadInstalled = false
     @Volatile private var gameImported = false
     @Volatile private var importInProgress = false
+    private val processStopExecutor = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "nsunr-process-stop").apply { isDaemon = true }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -201,13 +206,23 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         }
     }
 
+    private fun requestRuntimeStop() {
+        runCatching {
+            processStopExecutor.execute {
+                runCatching { NativeBridge.stopRuntime() }
+                    .onFailure { error -> Log.e("NSUNR", "Runtime stop failed", error) }
+            }
+        }.onFailure { error -> Log.e("NSUNR", "Unable to schedule runtime stop", error) }
+    }
+
     override fun onPause() {
-        NativeBridge.stopRuntime()
+        requestRuntimeStop()
         super.onPause()
     }
 
     override fun onDestroy() {
-        NativeBridge.stopRuntime()
+        requestRuntimeStop()
+        processStopExecutor.shutdown()
         super.onDestroy()
     }
 

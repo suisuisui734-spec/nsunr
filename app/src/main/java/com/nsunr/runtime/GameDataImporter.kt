@@ -111,6 +111,9 @@ class GameDataImporter(private val context: Context) {
                             while (true) {
                                 val count = source.read(buffer)
                                 if (count < 0) break
+                                require(count.toLong() <= MAX_IMPORT_BYTES - counters.bytes) {
+                                    "Ukuran total folder game melebihi batas impor 20 GiB"
+                                }
                                 sink.write(buffer, 0, count)
                                 counters.bytes += count
                                 if (counters.bytes - counters.lastReportedBytes >= REPORT_INTERVAL) {
@@ -151,5 +154,6 @@ class GameDataImporter(private val context: Context) {
         const val REPORT_INTERVAL = 4L * 1024L * 1024L
         const val MAX_DEPTH = 32
         const val MAX_ENTRIES = 100_000
+        const val MAX_IMPORT_BYTES = 20L * 1024L * 1024L * 1024L
     }
 }
