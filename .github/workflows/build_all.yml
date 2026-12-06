@@ -17,10 +17,16 @@ jobs:
     steps:
       - name: Checkout NSUNR
         uses: actions/checkout@v4
-      - name: Install Android NDK toolchain
+      - name: Initialize Android SDK
         uses: android-actions/setup-android@v3
         with:
-          packages: 'ndk;26.1.10909125'
+          packages: 'platform-tools'
+      - name: Install and verify Android NDK
+        run: |
+          set -euo pipefail
+          sdkmanager --install "ndk;26.1.10909125"
+          test -f "$ANDROID_HOME/ndk/26.1.10909125/build/cmake/android.toolchain.cmake"
+          "$ANDROID_HOME/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" --version
       - name: Checkout pinned upstream Box64
         uses: actions/checkout@v4
         with:
