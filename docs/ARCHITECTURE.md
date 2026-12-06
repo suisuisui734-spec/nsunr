@@ -41,6 +41,14 @@ Before enabling game launch, a curated payload must pass all of these checks:
 6. Input events from touch/gamepad are delivered into the guest window/input subsystem.
 7. Smoke tests and sustained tests pass on the target MediaTek/Mali device.
 
+## Bionic runtime decision (December 2026)
+
+The no-PRoot target must use a deliberately Android/Bionic-compatible userspace. The fact that Box64 and Wine both have AArch64 builds is not enough: the host-side Box64 executable and every host-side dependency must load under Android's linker, while the Wine build must be compiled and packaged for the same Android/Bionic environment. A generic glibc Linux Wine/Box64 bundle is not an acceptable payload for this APK.
+
+The selected guest path remains x86_64 Windows through Box64. Do not switch the project to ARM64EC as a shortcut; that is a different guest-translation path and does not satisfy the current x86_64 Box64 design. Any candidate Bionic Wine build is treated as an external, versioned runtime component: record its upstream source, exact revision, build flags, license notices, and SHA-256 before admission. Do not consume floating `latest` assets.
+
+The current packager's ELF interpreter check is only an initial filter. Before a runtime can be marked supported, add a dependency audit for every ELF in the payload and perform on-device smoke tests for Box64 startup, Wine prefix creation, x86_64 guest execution, Vulkan surface presentation, audio, and input. A successful APK CI build does not satisfy these runtime gates.
+
 ## Launcher process model
 
 The parent prepares C++ strings, argv and envp before fork(). The child path is intentionally limited to async-signal-safe operations before execve(), avoiding heap allocation and setenv() after fork in a multi-threaded Android process. A mutex protects the parent-side child PID, and an exited child is reaped before another launch can be accepted.
