@@ -17,6 +17,11 @@ jobs:
     steps:
       - name: Checkout NSUNR
         uses: actions/checkout@v4
+      - name: Set up Java 17 for Android SDK tools
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
       - name: Initialize Android SDK
         uses: android-actions/setup-android@v3
         with:
