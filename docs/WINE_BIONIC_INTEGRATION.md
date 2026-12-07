@@ -84,3 +84,15 @@ Workflow run `47721951105` completed successfully for commit `4ca1600f5ced1e5966
 - Run: https://github.com/suisuisui734-spec/nsunr/actions/runs/47721951105
 
 This is a CI compile/package result only. It does not change the Wine status: the pinned GameNative Wine build script still has admission blockers, no Wine payload has been produced by this workflow, and no physical-device or game execution test has passed. Keep game launch disabled until the Wine build and runtime gates above are completed.
+
+
+## ELF dependency policy: host ARM64 versus x86_64 guest
+
+The runtime ELF audit uses separate system-library allowlists by ELF machine. This prevents an ARM64 Android library such as `libvulkan.so`, `libEGL.so`, or `libGLESv2.so` from being treated as automatically available to an x86_64 Wine guest.
+
+- AArch64 host ELF: Android/Bionic system-library allowlist applies.
+- x86_64 guest ELF: only the core `libc.so`, `libm.so`, and `libdl.so` Box64 bridge names are accepted by default.
+- Other x86_64 dependencies, including graphics and media libraries, must be present as compatible x86_64 ELF files inside the runtime root or be explicitly admitted after their bridge implementation is verified.
+- The generic `--system-lib` override is an explicit exception applied to both ABIs; it must not be used merely to silence unresolved-dependency errors.
+
+Regression tests cover the ABI split and the explicit override. This is still a static admission policy: it does not prove Box64 wrapper behavior or Android linker namespace access on a physical device.
