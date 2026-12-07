@@ -16,12 +16,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
 
-ANDROID_SYSTEM_LIBS = frozenset({
+ANDROID_AARCH64_SYSTEM_LIBS = frozenset({
     "libc.so", "libm.so", "libdl.so", "liblog.so", "libandroid.so",
     "libz.so", "libEGL.so", "libGLESv2.so", "libvulkan.so",
     "libOpenSLES.so", "libaaudio.so", "libmediandk.so",
     "libnativewindow.so", "libjnigraphics.so", "libsync.so",
 })
+# Box64 can bridge these core guest ABI libraries to Android/Bionic.
+# Graphics/media libraries are deliberately excluded: their guest-side
+# availability must be packaged and audited rather than assumed from Android.
+BOX64_X86_64_BRIDGED_LIBS = frozenset({"libc.so", "libm.so", "libdl.so"})
 ELF_MAGIC = b"\x7fELF"
 ANDROID_SYSTEM_SEARCH_PATHS = frozenset({"/system/lib64"})
 MACHINE_AARCH64 = "AArch64"
@@ -144,6 +148,14 @@ def inspect_elf(path: Path, root: Path, readelf: str) -> ElfInfo:
                    interpreter=interpreter, machine=machine)
 
 
+def allowed_system_libraries(machine: str, additional: set[str]) -> frozenset[str]:
+    if machine == MACHINE_AARCH64:
+        return ANDROID_AARCH64_SYSTEM_LIBS | additional
+    if machine == MACHINE_X86_64:
+        return BOX64_X86_64_BRIDGED_LIBS | additional
+    raise AuditError(f"Unsupported ELF machine for system-library policy: {machine}")
+
+
 def audit_root(root: Path, readelf: str, system_libs: set[str]) -> tuple[int, int]:
     root = root.resolve(strict=True)
     if not root.is_dir():
@@ -189,8 +201,10 @@ def audit_root(root: Path, readelf: str, system_libs: set[str]) -> tuple[int, in
                 if dependency_machine == info.machine:
                     compatible = True
                     break
-            # These names are resolved by Android's linker or Box64 wrappers.
-            if not compatible and needed not in system_libs:
+            # Apply an ABI-specific allowlist: Android's ARM64 graphics and
+            # media libraries must never be assumed available to x86_64 guests.
+            allowed_system = allowed_system_libraries(info.machine, system_libs)
+            if not compatible and needed not in allowed_system:
                 unresolved.append(
                     f"{info.path.relative_to(root)} ({info.machine}) -> {needed}"
                 )
@@ -210,12 +224,12 @@ def main() -> int:
     parser.add_argument("--readelf", default="readelf",
                         help="readelf executable (default: readelf)")
     parser.add_argument("--system-lib", action="append", default=[],
-                        help="Additional Android system library name; repeat as needed")
+                        help="Explicit additional system/bridge library name; applies to both ABIs; repeat as needed")
     args = parser.parse_args()
 
     try:
         count, dependency_count = audit_root(
-            args.rootfs, args.readelf, set(ANDROID_SYSTEM_LIBS) | set(args.system_lib)
+            args.rootfs, args.readelf, set(args.system_lib)
         )
     except (AuditError, OSError) as exc:
         print(f"[elf-audit][ERROR] {exc}", file=sys.stderr)
