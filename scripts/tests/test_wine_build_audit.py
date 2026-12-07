@@ -19,10 +19,10 @@ class WineBuildScriptAuditTest(unittest.TestCase):
 
     def test_rejects_i386_when_box32_is_disabled(self) -> None:
         findings = self.codes(
-            'export ARCH="x86_64"\\n'
-            'export WIN_ARCH="x86_64,i386"\\n'
-            'export TARGET="x86_64-linux-android28"\\n'
-            'export deps="$HOME/android-sysroot"\\n'
+            'export ARCH="x86_64"\n'
+            'export WIN_ARCH="x86_64,i386"\n'
+            'export TARGET="x86_64-linux-android28"\n'
+            'export deps="$HOME/android-sysroot"\n'
             'set -euo pipefail'
         )
         self.assertIn("NON_X86_64_ONLY_GUEST", findings)
@@ -40,7 +40,15 @@ class WineBuildScriptAuditTest(unittest.TestCase):
         self.assertIn("UNVERIFIED_COPY_LAYOUT", self.codes(source))
 
     def test_clean_minimal_script_has_no_findings(self) -> None:
-        source = "set -euo pipefail\n: \"pinned build wrapper\"\nsha256sum source.tar.gz\n"
+        source = (
+            'set -euo pipefail\n'
+            'export ARCH="x86_64"\n'
+            'export WIN_ARCH="x86_64"\n'
+            'export TARGET="x86_64-linux-android28"\n'
+            'export deps="$HOME/android-sysroot"\n'
+            ': "pinned build wrapper"\n'
+            'sha256sum source.tar.gz\n'
+        )
         self.assertEqual(set(), self.codes(source))
 
 
