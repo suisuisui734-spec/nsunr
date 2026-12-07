@@ -151,7 +151,7 @@ class RuntimeInstaller(private val context: Context) {
                             }
                             output.toString(Charsets.UTF_8.name()).trim()
                         }
-                        val checksumMatch = Regex("^([a-fA-F0-9]{64})(?:\\\\s+\\\\*?[^\\\\r\\\\n]+)?$").matchEntire(checksumText)
+                        val checksumMatch = Regex("^([a-fA-F0-9]{64})(?:\\s+\\*?[^\\r\\n]+)?$").matchEntire(checksumText)
                             ?: throw IOException("Format SHA-256 tidak valid")
                         val expected = checksumMatch.groupValues[1]
                         val digest = MessageDigest.getInstance("SHA-256")
