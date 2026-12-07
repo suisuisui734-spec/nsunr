@@ -145,15 +145,15 @@ class RuntimeInstaller(private val context: Context) {
                             while (true) {
                                 val count = input.read(buffer)
                                 if (count < 0) break
-                                require(count <= 4096 - size) { "File checksum terlalu besar" }
+                                require(count <= RuntimeChecksum.MAX_CHECKSUM_BYTES - size) {
+                                    "File checksum terlalu besar"
+                                }
                                 output.write(buffer, 0, count)
                                 size += count
                             }
-                            output.toString(Charsets.UTF_8.name()).trim()
+                            output.toString(Charsets.UTF_8.name())
                         }
-                        val checksumMatch = Regex("^([a-fA-F0-9]{64})(?:\\s+\\*?[^\\r\\n]+)?$").matchEntire(checksumText)
-                            ?: throw IOException("Format SHA-256 tidak valid")
-                        val expected = checksumMatch.groupValues[1]
+                        val expected = RuntimeChecksum.parseSha256(checksumText)
                         val digest = MessageDigest.getInstance("SHA-256")
                         FileInputStream(archive).use { input ->
                             val buffer = ByteArray(BUFFER_SIZE)
