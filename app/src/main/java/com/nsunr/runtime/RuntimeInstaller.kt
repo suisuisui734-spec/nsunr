@@ -138,8 +138,22 @@ class RuntimeInstaller(private val context: Context) {
                         }
                         val checksumInput = context.contentResolver.openInputStream(checksumUri)
                             ?: throw IOException("Tidak dapat membaca file .sha256")
-                        val expected = checksumInput.bufferedReader().use { it.readText().trim().split(Regex("\\s+"))[0] }
-                        require(expected.matches(Regex("[a-fA-F0-9]{64}"))) { "Format SHA-256 tidak valid" }
+                        val checksumText = checksumInput.use { input ->
+                            val output = java.io.ByteArrayOutputStream()
+                            val buffer = ByteArray(256)
+                            var size = 0
+                            while (true) {
+                                val count = input.read(buffer)
+                                if (count < 0) break
+                                require(count <= 4096 - size) { "File checksum terlalu besar" }
+                                output.write(buffer, 0, count)
+                                size += count
+                            }
+                            output.toString(Charsets.UTF_8.name()).trim()
+                        }
+                        val checksumMatch = Regex("^([a-fA-F0-9]{64})(?:\\\\s+\\\\*?[^\\\\r\\\\n]+)?$").matchEntire(checksumText)
+                            ?: throw IOException("Format SHA-256 tidak valid")
+                        val expected = checksumMatch.groupValues[1]
                         val digest = MessageDigest.getInstance("SHA-256")
                         FileInputStream(archive).use { input ->
                             val buffer = ByteArray(BUFFER_SIZE)
