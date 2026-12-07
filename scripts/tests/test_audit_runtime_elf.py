@@ -29,6 +29,22 @@ NO_NEEDED = "There is no dynamic section in this file.\n"
 
 
 class RuntimeElfAuditTests(unittest.TestCase):
+    def test_system_library_allowlist_is_architecture_specific(self) -> None:
+        arm64 = auditor.allowed_system_libraries(auditor.MACHINE_AARCH64, set())
+        x86_64 = auditor.allowed_system_libraries(auditor.MACHINE_X86_64, set())
+        self.assertIn("libvulkan.so", arm64)
+        self.assertNotIn("libvulkan.so", x86_64)
+        self.assertIn("libc.so", x86_64)
+        self.assertIn("libm.so", x86_64)
+        self.assertIn("libdl.so", x86_64)
+
+    def test_explicit_system_library_override_is_applied_to_both_abis(self) -> None:
+        for machine in (auditor.MACHINE_AARCH64, auditor.MACHINE_X86_64):
+            self.assertIn(
+                "libcustom-bridge.so",
+                auditor.allowed_system_libraries(machine, {"libcustom-bridge.so"}),
+            )
+
     def test_parse_elf_header_accepts_x86_64_guest(self) -> None:
         self.assertEqual(
             auditor.parse_elf_header(HEADER_X86_64, Path("wine64")),
