@@ -18,8 +18,14 @@ class WineBuildScriptAuditTest(unittest.TestCase):
         self.assertIn("ABSOLUTE_RPATH", findings)
 
     def test_rejects_i386_when_box32_is_disabled(self) -> None:
-        findings = self.codes('WIN_ARCH="x86_64,i386"')
-        self.assertIn("I386_GUEST_REQUESTED", findings)
+        findings = self.codes(
+            'export ARCH="x86_64"\\n'
+            'export WIN_ARCH="x86_64,i386"\\n'
+            'export TARGET="x86_64-linux-android28"\\n'
+            'export deps="$HOME/android-sysroot"\\n'
+            'set -euo pipefail'
+        )
+        self.assertIn("NON_X86_64_ONLY_GUEST", findings)
 
     def test_rejects_missing_fail_fast(self) -> None:
         findings = self.codes("echo configure")
