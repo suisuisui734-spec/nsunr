@@ -21,7 +21,9 @@ cp -r $install_dir/lib/wine $OUTPUT_DIR/lib
 """
         codes = {finding.code for finding in audit.audit_text(source)}
         self.assertIn("ABSOLUTE_RPATH", codes)
-        self.assertIn("I386_GUEST_REQUESTED", codes)
+        self.assertIn("NON_X86_64_ONLY_GUEST", codes)
+        self.assertIn("UNPINNED_ANDROID_TARGET", codes)
+        self.assertIn("TERMUX_SYSROOT_DEPENDENCY", codes)
         self.assertIn("NO_FAIL_FAST", codes)
         self.assertIn("UNCHECKED_PATCH_APPLICATION", codes)
         self.assertIn("PATCHES_AFTER_CONFIGURE", codes)
@@ -42,12 +44,28 @@ cp -r $install_dir/lib/wine $OUTPUT_DIR/lib
     def test_accepts_simple_hardened_x86_64_script(self) -> None:
         source = """
 set -Eeuo pipefail
+export ARCH="x86_64"
 export WIN_ARCH="x86_64"
+export TARGET="x86_64-linux-android28"
+export deps="$HOME/android-sysroot"
 export LDFLAGS="-L$deps/lib -Wl,-rpath,$ORIGIN/../lib"
 sha256sum source.tar.xz
 git apply --check ./patches/example.patch
 """
         self.assertEqual(audit.audit_text(source), [])
+
+    def test_rejects_unpinned_or_incompatible_guest_configuration(self) -> None:
+        source = """
+set -euo pipefail
+export ARCH="x86_64"
+export WIN_ARCH="x86_64,i386"
+export TARGET="x86_64-linux-android29"
+export deps="$HOME/termuxfs/x86_64"
+"""
+        codes = {finding.code for finding in audit.audit_text(source)}
+        self.assertIn("NON_X86_64_ONLY_GUEST", codes)
+        self.assertIn("UNPINNED_ANDROID_TARGET", codes)
+        self.assertIn("TERMUX_SYSROOT_DEPENDENCY", codes)
 
     def test_ignores_commented_out_commands(self) -> None:
         source = """
