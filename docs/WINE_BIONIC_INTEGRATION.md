@@ -73,3 +73,14 @@ These results validate compile/package checks and static artifact inspection onl
 - Device execution: not validated.
 - Game executable format: not yet inspected; x86_64-only compatibility must not be asserted until PE headers are checked.
 - Game launch: intentionally remains unavailable until Wine, runtime dependencies, and presentation/input/audio paths pass device tests.
+
+
+## CI verification update — 2026-12-07
+
+Workflow run `47721951105` completed successfully for commit `4ca1600f5ced1e5966cdf4258ed160fcb9003dc4`.
+
+- `build-apk`: success, including Python regression tests, Kotlin unit tests, APK assembly, and APK structure/ABI audit.
+- `build-box64-android`: success, including the pinned Box64 Android ARM64 compile and static ELF checks.
+- Run: https://github.com/suisuisui734-spec/nsunr/actions/runs/47721951105
+
+This is a CI compile/package result only. It does not change the Wine status: the pinned GameNative Wine build script still has admission blockers, no Wine payload has been produced by this workflow, and no physical-device or game execution test has passed. Keep game launch disabled until the Wine build and runtime gates above are completed.
