@@ -1,6 +1,8 @@
 name: NSUNR Android Build
 on:
   workflow_dispatch:
+  pull_request:
+    branches: [ main ]
   push:
     branches: [ main, master ]
 permissions:
@@ -9,6 +11,66 @@ concurrency:
   group: nsunr-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  build-box64-android:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout NSUNR
+        uses: actions/checkout@v4
+      - name: Set up Java 17 for Android SDK tools
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Initialize Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
+      - name: Install and verify Android NDK
+        run: |
+          set -euo pipefail
+          sdkmanager --install "ndk;26.1.10909125"
+          test -f "$ANDROID_HOME/ndk/26.1.10909125/build/cmake/android.toolchain.cmake"
+          "$ANDROID_HOME/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" --version
+      - name: Checkout pinned upstream Box64
+        uses: actions/checkout@v4
+        with:
+          repository: ptitSeb/box64
+          ref: 76a690cf67ccdfd45900751873d972954001b12c
+          path: upstream/box64
+      - name: Configure Box64 for Android ARM64 (Bionic candidate)
+        run: |
+          cmake -S upstream/box64 -B build/box64-android \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/26.1.10909125/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=28 \
+            -DANDROID=ON \
+            -DARM64=ON \
+            -DARM_DYNAREC=ON \
+            -DBOX32=OFF \
+            -DBOX32_BINFMT=OFF \
+            -DNO_LIB_INSTALL=ON \
+            -DNO_CONF_INSTALL=ON \
+            -DCMAKE_BUILD_TYPE=Release
+      - name: Build Box64 executable
+        run: cmake --build build/box64-android --target box64 --parallel 2
+      - name: Audit Box64 Android ELF
+        run: |
+          set -euo pipefail
+          test -x build/box64-android/box64
+          readelf -h build/box64-android/box64 | grep -q 'Class:.*ELF64'
+          readelf -h build/box64-android/box64 | grep -q 'Machine:.*AArch64'
+          readelf -l build/box64-android/box64 | grep -q '/system/bin/linker64'
+          readelf -d build/box64-android/box64
+          mkdir -p dist/box64
+          install -m 0755 build/box64-android/box64 dist/box64/box64
+          printf '%s\n' 'upstream=ptitSeb/box64' 'revision=76a690cf67ccdfd45900751873d972954001b12c' 'target=Android arm64-v8a API 28' 'status=compile-only; device execution not yet validated' > dist/box64/BUILD-INFO.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nsunr-box64-android-candidate
+          path: dist/box64/*
+          if-no-files-found: error
+          retention-days: 14
   build-apk:
     runs-on: ubuntu-22.04
     timeout-minutes: 45
@@ -28,8 +90,32 @@ jobs:
           curl --fail --location --retry 3 https://services.gradle.org/distributions/gradle-8.9-bin.zip -o "$RUNNER_TEMP/gradle.zip"
           unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/gradle-8.9/bin" >> "$GITHUB_PATH"
+      - name: Checkout pinned Android/Bionic Wine source for admission audit
+        uses: actions/checkout@v4
+        with:
+          repository: GameNative/wine
+          ref: f3761dbd0f86f0c79be444d379255a42b2ae4f52
+          path: upstream/wine
+      - name: Audit pinned Wine build script (known blockers must be detected)
+        run: |
+          set -euo pipefail
+          set +e
+          python3 scripts/audit_wine_build_script.py upstream/wine/build-scripts/build-step-x86_64.sh
+          audit_status=$?
+          set -e
+          test "$audit_status" -eq 2
+      - name: Validate runtime packager and APK audit scripts
+        run: |
+          bash -n scripts/prepare_runtime.sh scripts/package_runtime_tzst.sh
+          python3 -m py_compile scripts/audit_runtime_elf.py scripts/audit_wine_build_script.py scripts/materialize_runtime.py scripts/create_runtime_manifest.py scripts/verify_apk.py
+      - name: Run runtime packaging unit tests
+        run: python3 -m unittest discover -s scripts/tests -v
+      - name: Run runtime installer unit tests
+        run: gradle --no-daemon --stacktrace testDebugUnitTest
       - name: Build Android APK shell
         run: gradle --no-daemon --stacktrace assembleDebug
+      - name: Audit APK structure and native ABI
+        run: python3 scripts/verify_apk.py app/build/outputs/apk/debug/app-debug.apk
       - uses: actions/upload-artifact@v4
         with:
           name: nsunr-debug-apk-shell

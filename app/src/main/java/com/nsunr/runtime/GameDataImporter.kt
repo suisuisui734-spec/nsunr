@@ -8,7 +8,7 @@ import java.io.FileOutputStream
 
 class GameDataImporter(private val context: Context) {
     data class Progress(val filesCopied: Int, val bytesCopied: Long, val message: String)
-    data class Result(val filesCopied: Int, val bytesCopied: Long)
+    data class Result(val filesCopied: Int, val bytesCopied: Long, val executableArchitecture: String)
 
     fun importFromTree(treeUri: Uri, onProgress: (Progress) -> Unit): Result {
         val gameParent = File(context.filesDir, "rootfs/drive_c")
@@ -30,11 +30,12 @@ class GameDataImporter(private val context: Context) {
         try {
             val rootDocumentId = DocumentsContract.getTreeDocumentId(treeUri)
             copyDirectory(treeUri, rootDocumentId, staging, staging, counters, 0, onProgress)
-            val executableExists = staging.listFiles().orEmpty().any {
+            val executable = staging.listFiles().orEmpty().firstOrNull {
                 it.isFile && it.name.equals("NSUNSR.exe", ignoreCase = true)
-            }
-            check(executableExists) {
-                "NSUNSR.exe tidak ditemukan di folder utama. Pilih folder instalasi game yang benar."
+            } ?: error("NSUNSR.exe tidak ditemukan di folder utama. Pilih folder instalasi game yang benar.")
+            val pe = PeExecutableInspector.inspect(executable)
+            check(pe.supportedByCurrentPath) {
+                "Arsitektur NSUNSR.exe adalah ${pe.architecture.label}; runtime saat ini hanya menargetkan x86_64."
             }
 
             if (target.exists()) {
@@ -46,7 +47,7 @@ class GameDataImporter(private val context: Context) {
             }
             backup.deleteRecursively()
             onProgress(Progress(counters.files, counters.bytes, "Impor game selesai"))
-            return Result(counters.files, counters.bytes)
+            return Result(counters.files, counters.bytes, pe.architecture.label)
         } catch (error: Exception) {
             staging.deleteRecursively()
             if (!target.exists() && backup.exists()) backup.renameTo(target)
@@ -111,6 +112,9 @@ class GameDataImporter(private val context: Context) {
                             while (true) {
                                 val count = source.read(buffer)
                                 if (count < 0) break
+                                require(count.toLong() <= MAX_IMPORT_BYTES - counters.bytes) {
+                                    "Ukuran total folder game melebihi batas impor 20 GiB"
+                                }
                                 sink.write(buffer, 0, count)
                                 counters.bytes += count
                                 if (counters.bytes - counters.lastReportedBytes >= REPORT_INTERVAL) {
@@ -151,5 +155,6 @@ class GameDataImporter(private val context: Context) {
         const val REPORT_INTERVAL = 4L * 1024L * 1024L
         const val MAX_DEPTH = 32
         const val MAX_ENTRIES = 100_000
+        const val MAX_IMPORT_BYTES = 20L * 1024L * 1024L * 1024L
     }
 }

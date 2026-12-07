@@ -3,6 +3,7 @@
 
 #include <cerrno>
 #include <csignal>
+#include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <string>
@@ -10,6 +11,8 @@
 #include <utility>
 #include <vector>
 
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -74,6 +77,103 @@ std::vector<std::string> makeEnvironment(const std::string& root) {
     }
     return values;
 }
+
+bool canonicalPath(const std::string& input, std::string* output) {
+    if (input.empty() || output == nullptr) return false;
+    char* resolved = realpath(input.c_str(), nullptr);
+    if (resolved == nullptr) return false;
+    output->assign(resolved);
+    std::free(resolved);
+    return true;
+}
+
+bool isWithin(const std::string& path, const std::string& root) {
+    return path.size() > root.size() &&
+           path.compare(0, root.size(), root) == 0 &&
+           path[root.size()] == '/';
+}
+
+bool isDirectory(const std::string& path) {
+    struct stat info {};
+    return stat(path.c_str(), &info) == 0 && S_ISDIR(info.st_mode);
+}
+
+bool isExecutableFile(const std::string& path) {
+    struct stat info {};
+    return stat(path.c_str(), &info) == 0 &&
+           S_ISREG(info.st_mode) && access(path.c_str(), X_OK) == 0;
+}
+
+int validateLaunchPaths(const std::string& requestedRoot,
+                        const std::string& requestedGame,
+                        std::string* root,
+                        std::string* game,
+                        std::string* box64,
+                        std::string* wine,
+                        std::string* workingDirectory) {
+    if (!canonicalPath(requestedRoot, root) || !isDirectory(*root)) return EINVAL;
+
+    std::string expectedGameRoot;
+    if (!canonicalPath(*root + "/drive_c/game", &expectedGameRoot) ||
+        !isDirectory(expectedGameRoot) || !isWithin(expectedGameRoot, *root)) {
+        return ENOENT;
+    }
+
+    if (!canonicalPath(requestedGame, game) || !isWithin(*game, expectedGameRoot)) {
+        return EACCES;
+    }
+
+    struct stat gameInfo {};
+    if (stat(game->c_str(), &gameInfo) != 0) return errno;
+    if (!S_ISREG(gameInfo.st_mode)) return EINVAL;
+
+    if (!canonicalPath(*root + "/bin/box64", box64) ||
+        !isWithin(*box64, *root) || !isExecutableFile(*box64)) {
+        return ENOENT;
+    }
+    if (!canonicalPath(*root + "/bin/wine64", wine) ||
+        !isWithin(*wine, *root) || !isExecutableFile(*wine)) {
+        return ENOENT;
+    }
+
+    *workingDirectory = expectedGameRoot;
+    return 0;
+}
+
+void childReportFailure(int fd, int error) {
+    const int savedError = error > 0 ? error : EIO;
+    const char* bytes = reinterpret_cast<const char*>(&savedError);
+    size_t remaining = sizeof(savedError);
+    while (remaining > 0) {
+        const ssize_t written = write(fd, bytes, remaining);
+        if (written > 0) {
+            bytes += written;
+            remaining -= static_cast<size_t>(written);
+        } else if (written < 0 && errno == EINTR) {
+            continue;
+        } else {
+            break;
+        }
+    }
+    _exit(127);
+}
+
+int awaitExecHandshake(int fd, int* childError) {
+    char* output = reinterpret_cast<char*>(childError);
+    size_t received = 0;
+    while (received < sizeof(*childError)) {
+        const ssize_t count = read(fd, output + received, sizeof(*childError) - received);
+        if (count == 0) {
+            return received == 0 ? 0 : EIO; // EOF means execve closed O_CLOEXEC pipe.
+        }
+        if (count < 0) {
+            if (errno == EINTR) continue;
+            return errno;
+        }
+        received += static_cast<size_t>(count);
+    }
+    return *childError > 0 ? *childError : EIO;
+}
 } // namespace
 
 extern "C" JNIEXPORT jint JNICALL
@@ -83,19 +183,22 @@ Java_com_nsunr_runtime_MainActivity_00024NativeBridge_startRuntime(
 
     const char* rootChars = env->GetStringUTFChars(rootPath, nullptr);
     if (rootChars == nullptr) return -ENOMEM;
-    std::string root(rootChars);
+    std::string requestedRoot(rootChars);
     env->ReleaseStringUTFChars(rootPath, rootChars);
 
     const char* gameChars = env->GetStringUTFChars(gamePath, nullptr);
     if (gameChars == nullptr) return -ENOMEM;
-    std::string game(gameChars);
+    std::string requestedGame(gameChars);
     env->ReleaseStringUTFChars(gamePath, gameChars);
 
-    if (root.empty() || game.empty()) return -EINVAL;
-
-    const std::string box64 = root + "/bin/box64";
-    const std::string wine = root + "/bin/wine64";
-    const std::string workingDirectory = root + "/drive_c/game";
+    std::string root;
+    std::string game;
+    std::string box64;
+    std::string wine;
+    std::string workingDirectory;
+    const int validationError = validateLaunchPaths(
+        requestedRoot, requestedGame, &root, &game, &box64, &wine, &workingDirectory);
+    if (validationError != 0) return -validationError;
 
     std::vector<std::string> environment;
     std::vector<char*> environmentPointers;
@@ -113,6 +216,7 @@ Java_com_nsunr_runtime_MainActivity_00024NativeBridge_startRuntime(
         return -ENOMEM;
     }
 
+    // Acquire the state lock before fork so start/stop cannot race the handshake.
     std::lock_guard<std::mutex> lock(g_processMutex);
     if (g_child > 0) {
         int previousStatus = 0;
@@ -127,21 +231,47 @@ Java_com_nsunr_runtime_MainActivity_00024NativeBridge_startRuntime(
         }
     }
 
+    int handshake[2] = {-1, -1};
+    if (pipe2(handshake, O_CLOEXEC) != 0) {
+        const int error = errno;
+        logErrno("pipe2", error);
+        return -error;
+    }
+
+    const char* box64Path = box64.c_str();
+    const char* workingDirectoryPath = workingDirectory.c_str();
+    char* const* argv = arguments.data();
+    char* const* envp = environmentPointers.data();
+
     const pid_t child = fork();
     if (child < 0) {
         const int error = errno;
+        close(handshake[0]);
+        close(handshake[1]);
         logErrno("fork", error);
         return -error;
     }
 
     if (child == 0) {
-        // Keep the post-fork child path async-signal-safe until execve().
-        if (setsid() < 0) _exit(120);
-        if (chdir(workingDirectory.c_str()) != 0) _exit(121);
-        execve(box64.c_str(), arguments.data(), environmentPointers.data());
-        _exit(127);
+        close(handshake[0]);
+        if (setsid() < 0) childReportFailure(handshake[1], errno);
+        if (chdir(workingDirectoryPath) != 0) childReportFailure(handshake[1], errno);
+        execve(box64Path, argv, envp);
+        childReportFailure(handshake[1], errno);
     }
 
+    close(handshake[1]);
+    int childError = 0;
+    const int handshakeError = awaitExecHandshake(handshake[0], &childError);
+    close(handshake[0]);
+    if (handshakeError != 0) {
+        int status = 0;
+        while (waitpid(child, &status, 0) < 0 && errno == EINTR) {}
+        logErrno("runtime child setup/execve", handshakeError);
+        return -handshakeError;
+    }
+
+    // EOF is observed only after execve succeeds; setsid has already succeeded.
     g_child = child;
     return static_cast<jint>(child);
 }
