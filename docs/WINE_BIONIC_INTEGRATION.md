@@ -107,3 +107,16 @@ The static admission audit now fails closed unless the candidate explicitly decl
 - A non-Termux build sysroot; a Termux sysroot is not accepted as an app-private runtime dependency closure.
 
 Regression tests cover an i386 request, a mismatched Android API target, a Termux sysroot, and a hardened x86_64-only configuration. These checks are static source-policy gates; they do not build Wine or establish that the selected sysroot/toolchain is reproducible. The pinned upstream candidate is expected to fail until its build process is replaced or safely adapted.
+
+
+## CI verification update — workflow #131
+
+Workflow run `47725355738` completed successfully for commit `a484a095d2f75ac3c7633670a3a8a33909285d99`.
+
+- `build-box64-android`: success; pinned Box64 compiled for Android ARM64 and passed the static ELF checks.
+- `build-apk`: success; the pinned Wine source admission audit detected the expected blockers, Python regression tests and Kotlin unit tests passed, and the APK shell built and passed its structure/ABI audit.
+- Run: https://github.com/suisuisui734-spec/nsunr/actions/runs/47725355738
+
+The successful Wine audit step is intentionally a negative test: it verifies that the current upstream Wine script is rejected. It is not a Wine build. The upstream script still requests `WIN_ARCH=x86_64,i386`, uses a Termux sysroot and absolute Termux RPATH, lacks strict failure handling, applies patches without checking applicability, and copies a partial install layout. No Wine payload has been built, and no physical-device execution has been validated.
+
+The next integration milestone is therefore not to package this upstream output. It is to produce a separately controlled, pinned Android/Bionic build environment and a fail-closed build recipe whose output passes per-ELF ABI, RPATH, and dependency-closure audits. Until then, retain the disabled game-launch gate and keep PR #2 in Draft.
