@@ -7,8 +7,10 @@ package com.nsunr.runtime
 internal object RuntimeChecksum {
     const val MAX_CHECKSUM_BYTES = 4096
 
+    // GNU checksum separators are horizontal whitespace; allowing \\s here
+    // would accept a second digest on the next line as a filename.
     private val checksumPattern =
-        Regex("^([a-fA-F0-9]{64})(?:\\s+\\*?[^\\r\\n]+)?$")
+        Regex("^([a-fA-F0-9]{64})(?:[ \\t]+\\*?[^\\r\\n]+)?$")
 
     fun parseSha256(raw: String): String {
         require(raw.toByteArray(Charsets.UTF_8).size <= MAX_CHECKSUM_BYTES) {
