@@ -31,9 +31,23 @@ def audit_text(source: str) -> list[Finding]:
     findings: list[Finding] = []
     if _has_absolute_rpath(source):
         findings.append(Finding("ABSOLUTE_RPATH", "blocker", "Build script embeds an absolute RPATH; app-private relocation is unsafe."))
-    win_arch = re.search(r"WIN_ARCH=(\S+)", source)
-    if win_arch and "i386" in win_arch.group(1).strip("\"'").split(","):
-        findings.append(Finding("I386_GUEST_REQUESTED", "blocker", "Build requests i386 components while Box64 has BOX32=OFF."))
+    arch = re.search(r"^\s*export\s+ARCH=(.+)$", source, re.MULTILINE)
+    if not arch or arch.group(1).strip("\"'") != "x86_64":
+        findings.append(Finding("UNVERIFIED_UNIX_ARCH", "blocker", "Build must explicitly target the x86_64 Unix loader."))
+
+    win_arch = re.search(r"^\s*export\s+WIN_ARCH=(.+)$", source, re.MULTILINE)
+    if not win_arch:
+        findings.append(Finding("MISSING_WINDOWS_ARCH_POLICY", "blocker", "Build must explicitly declare the Windows guest architecture."))
+    elif win_arch.group(1).strip("\"'").split(",") != ["x86_64"]:
+        findings.append(Finding("NON_X86_64_ONLY_GUEST", "blocker", "Current Box64 configuration is BOX32=OFF; only x86_64 Windows components are admitted."))
+
+    target = re.search(r"^\s*export\s+TARGET=(.+)$", source, re.MULTILINE)
+    if not target or target.group(1).strip("\"'") != "x86_64-linux-android28":
+        findings.append(Finding("UNPINNED_ANDROID_TARGET", "blocker", "Build target must explicitly be x86_64-linux-android28."))
+
+    deps = re.search(r"^\s*export\s+deps=(.+)$", source, re.MULTILINE)
+    if not deps or "termux" in deps.group(1).lower():
+        findings.append(Finding("TERMUX_SYSROOT_DEPENDENCY", "blocker", "Build depends on a Termux sysroot; it is not an app-private runtime dependency closure."))
     if not re.search(r"^\s*set\s+-[^\n]*e", source, re.MULTILINE):
         findings.append(Finding("NO_FAIL_FAST", "blocker", "Build script does not enable shell fail-fast handling."))
     apply_commands = list(re.finditer(r"^\s*(?!#).*?\bgit\s+apply\s+(?!--check\b)", source, re.MULTILINE))
