@@ -34,7 +34,7 @@ class WineBuildScriptAuditTest(unittest.TestCase):
         self.assertIn("UNVERIFIED_COPY_LAYOUT", self.codes(source))
 
     def test_clean_minimal_script_has_no_findings(self) -> None:
-        source = "set -euo pipefail\n: \"pinned build wrapper\"\n"
+        source = "set -euo pipefail\n: \"pinned build wrapper\"\nsha256sum source.tar.gz\n"
         self.assertEqual(set(), self.codes(source))
 
 
