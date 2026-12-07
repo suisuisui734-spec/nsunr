@@ -96,3 +96,14 @@ The runtime ELF audit uses separate system-library allowlists by ELF machine. Th
 - The generic `--system-lib` override is an explicit exception applied to both ABIs; it must not be used merely to silence unresolved-dependency errors.
 
 Regression tests cover the ABI split and the explicit override. This is still a static admission policy: it does not prove Box64 wrapper behavior or Android linker namespace access on a physical device.
+
+## Wine source admission audit hardening — 2026-12-07
+
+The static admission audit now fails closed unless the candidate explicitly declares:
+
+- Unix loader architecture `ARCH=x86_64`.
+- Windows guest architecture exactly `WIN_ARCH=x86_64`; i386 is rejected while Box64 remains `BOX32=OFF`.
+- Android target exactly `x86_64-linux-android28`.
+- A non-Termux build sysroot; a Termux sysroot is not accepted as an app-private runtime dependency closure.
+
+Regression tests cover an i386 request, a mismatched Android API target, a Termux sysroot, and a hardened x86_64-only configuration. These checks are static source-policy gates; they do not build Wine or establish that the selected sysroot/toolchain is reproducible. The pinned upstream candidate is expected to fail until its build process is replaced or safely adapted.
